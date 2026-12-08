@@ -1,27 +1,29 @@
-/* Hallmark design tokens: clinical paper, deep slate-green ink, 1px rules */
 @import "tailwindcss";
 
 :root {
-  --color-paper: #faf9f6;
-  --color-paper-2: #f3f1ec;
+  --color-paper: #f8fafc;
+  --color-paper-2: #f1f5f9;
   --color-surface: #ffffff;
-  --color-ink: #16221f;
-  --color-ink-2: #33443f;
-  --color-muted: #5d6f69;
-  --color-rule: #e2dfd7;
-  --color-rule-strong: #c8c3b8;
+  --color-ink: #0f172a;
+  --color-ink-2: #334155;
+  --color-muted: #64748b;
+  --color-rule: #e2e8f0;
+  --color-rule-strong: #cbd5e1;
   --color-accent: #0f766e;
   --color-accent-deep: #115e59;
-  --color-accent-soft: #e6f4f1;
+  --color-accent-soft: #f0fdfa;
+  --color-accent-border: #99f6e4;
   --color-accent-ink: #ffffff;
-  --color-critical: #b91c1c;
+  --color-critical: #dc2626;
   --color-critical-soft: #fef2f2;
   --color-critical-rule: #fecaca;
-  --color-warn: #92400e;
+  --color-warn: #b45309;
   --color-warn-soft: #fffbeb;
+  --color-warn-rule: #fde68a;
   --color-focus: #0d9488;
-  --radius-card: 10px;
+  --radius-card: 12px;
   --radius-control: 8px;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
 }
 
 @theme inline {
@@ -44,11 +46,18 @@ h1,
 h2,
 h3 {
   font-family: var(--font-schibsted), ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.card-elevated {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
 }
 
 :focus-visible {
@@ -77,5 +86,10 @@ h3 {
   body {
     background: #ffffff;
     color: #000000;
+  }
+
+  .card-elevated {
+    box-shadow: none;
+    border-color: #cbd5e1;
   }
 }

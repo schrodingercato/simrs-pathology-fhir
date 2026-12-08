@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, ChevronRight, X } from 'lucide-react';
+import { AlertCircle, ChevronRight, Search, X } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
 import { formatDateTime } from '@/lib/utils';
 import type { AuditLog, LabOrder, LabResult } from '@/types/simrs';
@@ -24,10 +24,22 @@ const STATUS_LABEL: Record<string, string> = {
   rejected: 'Ditolak',
 };
 
+const STATUS_BADGE: Record<string, string> = {
+  ordered: 'bg-sky-50 text-sky-700 border-sky-200',
+  specimen_collected: 'bg-teal-50 text-teal-700 border-teal-200',
+  in_progress: 'bg-amber-50 text-amber-800 border-amber-200',
+  preliminary: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  final: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  amended: 'bg-slate-100 text-slate-700 border-slate-200',
+  rejected: 'bg-red-50 text-red-700 border-red-200',
+};
+
 const PRIORITY_BADGE: Record<string, string> = {
   stat: 'bg-[var(--color-critical-soft)] text-[var(--color-critical)] border-[var(--color-critical-rule)]',
-  urgent: 'bg-[var(--color-warn-soft)] text-[var(--color-warn)] border-amber-200',
-  routine: 'bg-[var(--color-paper-2)] text-[var(--color-ink-2)] border-[var(--color-rule)]',
+  urgent:
+    'bg-[var(--color-warn-soft)] text-[var(--color-warn)] border-[var(--color-warn-rule)]',
+  routine:
+    'bg-[var(--color-paper-2)] text-[var(--color-ink-2)] border-[var(--color-rule)]',
 };
 
 export function DashboardTabs({
@@ -38,6 +50,7 @@ export function DashboardTabs({
 }: DashboardTabsProps) {
   const { currentRole } = useUserRole();
   const [activeTab, setActiveTab] = useState<'orders' | 'audit'>('orders');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<LabOrder | null>(null);
 
   const pendingCount = orders.filter((o) =>
@@ -47,11 +60,25 @@ export function DashboardTabs({
   ).length;
   const finalCount = orders.filter((o) => o.status === 'final').length;
   const criticalResults = results.filter(
-    (r) => r.abnormal_flag === 'critical_high' || r.abnormal_flag === 'critical_low'
+    (r) =>
+      r.abnormal_flag === 'critical_high' || r.abnormal_flag === 'critical_low'
   );
 
   const orderById = new Map(orders.map((o) => [o.id, o]));
   const resultByOrderId = new Map(results.map((r) => [r.order_id, r]));
+
+  const filteredOrders = orders.filter((order) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      order.patient?.full_name.toLowerCase().includes(q) ||
+      order.patient?.mrn.toLowerCase().includes(q) ||
+      order.order_number.toLowerCase().includes(q) ||
+      (order.loinc_test?.test_name ?? order.loinc_code)
+        .toLowerCase()
+        .includes(q)
+    );
+  });
 
   const primaryCta =
     currentRole === 'Dokter Pengirim'
@@ -63,11 +90,10 @@ export function DashboardTabs({
     : undefined;
 
   return (
-    <div className="space-y-7">
-      {/* Header tunggal & satu aksi utama */}
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[var(--color-ink)]">
+          <h1 className="text-2xl font-bold text-[var(--color-ink)]">
             Ringkasan Patologi
           </h1>
           <p className="text-sm text-[var(--color-muted)] mt-1">
@@ -85,27 +111,27 @@ export function DashboardTabs({
       </div>
 
       {usingFallback && (
-        <div className="border-l-2 border-amber-500 bg-[var(--color-warn-soft)] px-4 py-3 text-xs text-[var(--color-warn)]">
-          Menampilkan data simulasi karena kredensial Supabase belum aktif atau tabel belum diisi data awal.
+        <div className="rounded-[var(--radius-control)] border border-[var(--color-warn-rule)] bg-[var(--color-warn-soft)] px-4 py-3 text-xs text-[var(--color-warn)]">
+          Menampilkan data simulasi karena data awal Supabase belum terisi atau belum terhubung.
         </div>
       )}
 
-      {/* 3 Metrik Ringkas dalam satu strip tenang */}
-      <section className="grid grid-cols-3 bg-[var(--color-surface)] border border-[var(--color-rule)] rounded-[var(--radius-card)] divide-x divide-[var(--color-rule)]">
-        <div className="p-4 sm:p-5">
+      {/* 3 Metrik Ringkas */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="card-elevated p-5">
           <p className="text-xs font-medium text-[var(--color-muted)]">
             Menunggu diproses
           </p>
-          <p className="text-2xl sm:text-3xl font-bold tabular-nums text-[var(--color-ink)] mt-1">
+          <p className="text-3xl font-bold tabular-nums text-[var(--color-ink)] mt-1.5">
             {pendingCount}
           </p>
         </div>
-        <div className="p-4 sm:p-5">
+        <div className="card-elevated p-5">
           <p className="text-xs font-medium text-[var(--color-muted)]">
             Nilai kritis
           </p>
           <p
-            className={`text-2xl sm:text-3xl font-bold tabular-nums mt-1 ${
+            className={`text-3xl font-bold tabular-nums mt-1.5 ${
               criticalResults.length > 0
                 ? 'text-[var(--color-critical)]'
                 : 'text-[var(--color-ink)]'
@@ -114,19 +140,19 @@ export function DashboardTabs({
             {criticalResults.length}
           </p>
         </div>
-        <div className="p-4 sm:p-5">
+        <div className="card-elevated p-5">
           <p className="text-xs font-medium text-[var(--color-muted)]">
             Selesai (final)
           </p>
-          <p className="text-2xl sm:text-3xl font-bold tabular-nums text-[var(--color-ink)] mt-1">
+          <p className="text-3xl font-bold tabular-nums text-[var(--color-ink)] mt-1.5">
             {finalCount}
           </p>
         </div>
       </section>
 
-      {/* Peringatan Nilai Kritis (hanya tampil jika ada) */}
+      {/* Peringatan Nilai Kritis */}
       {criticalResults.length > 0 && (
-        <section className="bg-[var(--color-critical-soft)] border border-[var(--color-critical-rule)] rounded-[var(--radius-card)] p-4 space-y-2.5">
+        <section className="rounded-[var(--radius-card)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] p-4 space-y-2.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--color-critical)]">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>Perlu perhatian segera (nilai kritis)</span>
@@ -166,39 +192,54 @@ export function DashboardTabs({
         </section>
       )}
 
-      {/* Tab Pengurangan Beban Kognitif: 1 tabel per layar */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-1 border-b border-[var(--color-rule)]">
-          <button
-            type="button"
-            onClick={() => setActiveTab('orders')}
-            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'orders'
-                ? 'border-[var(--color-accent)] text-[var(--color-ink)]'
-                : 'border-transparent text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            }`}
-          >
-            Antrean pemeriksaan ({orders.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('audit')}
-            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'audit'
-                ? 'border-[var(--color-accent)] text-[var(--color-ink)]'
-                : 'border-transparent text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            }`}
-          >
-            Jejak audit ({auditLogs.length})
-          </button>
+      {/* Tab & Pencarian */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--color-rule)] pb-2">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className={`px-3.5 py-2 rounded-[var(--radius-control)] text-sm font-medium transition-colors cursor-pointer ${
+                activeTab === 'orders'
+                  ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              }`}
+            >
+              Antrean pemeriksaan ({orders.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`px-3.5 py-2 rounded-[var(--radius-control)] text-sm font-medium transition-colors cursor-pointer ${
+                activeTab === 'audit'
+                  ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              }`}
+            >
+              Jejak audit ({auditLogs.length})
+            </button>
+          </div>
+
+          {activeTab === 'orders' && (
+            <div className="relative w-full sm:w-64">
+              <Search className="h-4 w-4 text-[var(--color-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari pasien, RM, atau tes..."
+                className="w-full h-9 pl-9 pr-3 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] text-xs text-[var(--color-ink)]"
+              />
+            </div>
+          )}
         </div>
 
         {activeTab === 'orders' && (
-          <div className="bg-[var(--color-surface)] border border-[var(--color-rule)] rounded-[var(--radius-card)] overflow-hidden">
+          <div className="card-elevated overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[var(--color-rule)] bg-[var(--color-paper-2)] text-xs font-medium text-[var(--color-muted)]">
+                  <tr className="border-b border-[var(--color-rule)] bg-[var(--color-paper)] text-xs font-medium text-[var(--color-muted)]">
                     <th className="py-3 px-4">Pasien</th>
                     <th className="py-3 px-4">Pemeriksaan</th>
                     <th className="py-3 px-4">Prioritas</th>
@@ -206,11 +247,11 @@ export function DashboardTabs({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-rule)] text-sm">
-                  {orders.map((order) => (
+                  {filteredOrders.map((order) => (
                     <tr
                       key={order.id}
                       onClick={() => setSelectedOrder(order)}
-                      className="hover:bg-[var(--color-paper-2)]/60 cursor-pointer transition-colors"
+                      className="hover:bg-[var(--color-paper)] cursor-pointer transition-colors"
                     >
                       <td className="py-3.5 px-4">
                         <p className="font-semibold text-[var(--color-ink)]">
@@ -221,7 +262,7 @@ export function DashboardTabs({
                         </p>
                       </td>
                       <td className="py-3.5 px-4">
-                        <p className="text-[var(--color-ink)]">
+                        <p className="text-[var(--color-ink)] font-medium">
                           {order.loinc_test?.test_name ?? order.loinc_code}
                         </p>
                         <p className="text-xs text-[var(--color-muted)] mt-0.5">
@@ -230,7 +271,7 @@ export function DashboardTabs({
                       </td>
                       <td className="py-3.5 px-4">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-xs font-medium border capitalize ${
+                          className={`inline-block px-2 py-0.5 rounded-md text-xs font-medium border capitalize ${
                             PRIORITY_BADGE[order.priority] ??
                             PRIORITY_BADGE.routine
                           }`}
@@ -238,22 +279,36 @@ export function DashboardTabs({
                           {order.priority}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-xs font-medium text-[var(--color-ink-2)]">
-                        {STATUS_LABEL[order.status] ?? order.status}
+                      <td className="py-3.5 px-4">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                            STATUS_BADGE[order.status] ??
+                            'bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {STATUS_LABEL[order.status] ?? order.status}
+                        </span>
                       </td>
                     </tr>
                   ))}
+                  {filteredOrders.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="py-8 text-center text-xs text-[var(--color-muted)]"
+                      >
+                        Tidak ada order yang cocok dengan pencarian Anda.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
-            </div>
-            <div className="px-4 py-2.5 bg-[var(--color-paper-2)] border-t border-[var(--color-rule)] text-xs text-[var(--color-muted)]">
-              Klik salah satu baris untuk melihat rincian LOINC, catatan klinis, dan hasil pemeriksaan.
             </div>
           </div>
         )}
 
         {activeTab === 'audit' && (
-          <div className="bg-[var(--color-surface)] border border-[var(--color-rule)] rounded-[var(--radius-card)] divide-y divide-[var(--color-rule)]">
+          <div className="card-elevated divide-y divide-[var(--color-rule)]">
             {auditLogs.map((log) => (
               <div
                 key={log.id}
@@ -276,14 +331,14 @@ export function DashboardTabs({
         )}
       </div>
 
-      {/* Progressive Disclosure: Detail Order hanya muncul saat baris diklik */}
+      {/* Modal Detail Order (Progressive Disclosure) */}
       {selectedOrder && (
         <div
-          className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/35 flex items-center justify-center p-4"
           onClick={() => setSelectedOrder(null)}
         >
           <div
-            className="w-full max-w-lg bg-[var(--color-surface)] border border-[var(--color-rule)] rounded-[var(--radius-card)] p-6 space-y-4"
+            className="w-full max-w-lg card-elevated p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-[var(--color-rule)] pb-3">
@@ -292,13 +347,14 @@ export function DashboardTabs({
                   {selectedOrder.patient?.full_name ?? 'Detail Pemeriksaan'}
                 </h2>
                 <p className="text-xs font-mono text-[var(--color-muted)] mt-0.5">
-                  {selectedOrder.order_number} / {selectedOrder.patient?.mrn ?? '-'}
+                  {selectedOrder.order_number} /{' '}
+                  {selectedOrder.patient?.mrn ?? '-'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedOrder(null)}
-                className="p-1.5 rounded-[var(--radius-control)] text-[var(--color-muted)] hover:bg-[var(--color-paper-2)] cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--color-muted)] hover:bg-[var(--color-paper-2)] cursor-pointer"
                 aria-label="Tutup detail"
               >
                 <X className="h-4 w-4" />
@@ -307,25 +363,34 @@ export function DashboardTabs({
 
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div>
-                <dt className="text-xs text-[var(--color-muted)]">Pemeriksaan</dt>
+                <dt className="text-xs text-[var(--color-muted)]">
+                  Pemeriksaan
+                </dt>
                 <dd className="font-medium text-[var(--color-ink)] mt-0.5">
-                  {selectedOrder.loinc_test?.test_name ?? selectedOrder.loinc_code}
+                  {selectedOrder.loinc_test?.test_name ??
+                    selectedOrder.loinc_code}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[var(--color-muted)]">Kode LOINC</dt>
+                <dt className="text-xs text-[var(--color-muted)]">
+                  Kode LOINC
+                </dt>
                 <dd className="font-mono text-[var(--color-ink)] mt-0.5">
                   {selectedOrder.loinc_code}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[var(--color-muted)]">Dokter pengirim</dt>
+                <dt className="text-xs text-[var(--color-muted)]">
+                  Dokter pengirim
+                </dt>
                 <dd className="text-[var(--color-ink)] mt-0.5">
                   {selectedOrder.doctor_name}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[var(--color-muted)]">FHIR ServiceRequest</dt>
+                <dt className="text-xs text-[var(--color-muted)]">
+                  FHIR ServiceRequest
+                </dt>
                 <dd className="font-mono text-xs text-[var(--color-ink)] mt-0.5">
                   {selectedOrder.fhir_service_request_id ?? '-'}
                 </dd>

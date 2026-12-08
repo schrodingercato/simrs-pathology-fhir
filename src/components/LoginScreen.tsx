@@ -1,7 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowRight, FlaskConical, ShieldCheck, Stethoscope } from 'lucide-react';
+import {
+  Activity,
+  ArrowRight,
+  Check,
+  FlaskConical,
+  ShieldCheck,
+  Stethoscope,
+} from 'lucide-react';
 import { ROLE_IDENTITIES, useUserRole } from '@/components/RoleProvider';
 import type { UserRole } from '@/types/simrs';
 
@@ -12,17 +19,17 @@ const ROLE_OPTIONS: Array<{
 }> = [
   {
     role: 'Dokter Pengirim',
-    summary: 'Buat order pemeriksaan patologi dan lihat hasil pasien.',
+    summary: 'Permintaan pemeriksaan CPOE dan pemantauan hasil pasien.',
     icon: Stethoscope,
   },
   {
     role: 'Analis Lab / ATLM',
-    summary: 'Terima spesimen barcode dan input hasil pemeriksaan.',
+    summary: 'Validasi spesimen barcode dan pencatatan hasil laboratorium.',
     icon: FlaskConical,
   },
   {
     role: 'Dokter Spesialis Patologi',
-    summary: 'Verifikasi laporan klinis, sinoptik PA, dan sign-off final.',
+    summary: 'Verifikasi laporan PK/PA serta otorisasi sign-off final.',
     icon: ShieldCheck,
   },
 ];
@@ -34,7 +41,6 @@ export function LoginScreen() {
   const [practitionerName, setPractitionerName] = useState(
     ROLE_IDENTITIES['Dokter Pengirim'].actorName
   );
-  const [accessPin, setAccessPin] = useState('1234');
 
   const handleSelectRole = (role: UserRole) => {
     setSelectedRole(role);
@@ -47,104 +53,136 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-12 bg-[var(--color-paper)]">
-      <div className="w-full max-w-md bg-[var(--color-surface)] border border-[var(--color-rule)] rounded-[var(--radius-card)] p-7 sm:p-8">
-        <div className="mb-7">
-          <h1 className="text-2xl font-bold text-[var(--color-ink)]">
+    <div className="min-h-screen bg-[var(--color-paper)] grid grid-cols-1 lg:grid-cols-12">
+      {/* Panel Kiri: Identitas Klinis */}
+      <div className="hidden lg:flex lg:col-span-5 bg-[#0F766E] text-white p-12 flex-col justify-between">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 rounded-xl bg-white/15 flex items-center justify-center">
+            <Activity className="h-5 w-5 text-white" />
+          </div>
+          <span className="text-lg font-bold tracking-tight">
             SIMRS Patologi
-          </h1>
-          <p className="text-sm text-[var(--color-muted)] mt-1.5 leading-relaxed">
-            Pilih peran klinis Anda untuk masuk ke ruang kerja Patologi Klinik
-            dan Patologi Anatomi.
-          </p>
+          </span>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-[var(--color-ink-2)] mb-2">
-              Peran Praktisi
-            </legend>
-            {ROLE_OPTIONS.map((item) => {
-              const Icon = item.icon;
-              const active = selectedRole === item.role;
-              return (
-                <button
-                  key={item.role}
-                  type="button"
-                  onClick={() => handleSelectRole(item.role)}
-                  className={`w-full text-left px-3.5 py-3 rounded-[var(--radius-control)] border flex items-start gap-3 transition-colors ${
-                    active
-                      ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)]'
-                      : 'border-[var(--color-rule)] bg-[var(--color-surface)] hover:bg-[var(--color-paper-2)]'
-                  }`}
-                >
-                  <Icon
-                    className={`h-5 w-5 mt-0.5 shrink-0 ${
-                      active
-                        ? 'text-[var(--color-accent)]'
-                        : 'text-[var(--color-muted)]'
-                    }`}
-                  />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--color-ink)]">
-                      {item.role}
-                    </p>
-                    <p className="text-xs text-[var(--color-muted)] mt-0.5 leading-snug">
-                      {item.summary}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </fieldset>
+        <div className="space-y-6 max-w-sm">
+          <h2 className="text-3xl font-bold leading-tight text-white">
+            Ruang kerja terpadu Patologi Klinik dan Patologi Anatomi.
+          </h2>
+          <p className="text-sm text-teal-100 leading-relaxed">
+            Alur permintaan CPOE, pelacakan spesimen, hingga pelaporan diagnostik
+            berstandar HL7 FHIR R4, LOINC, dan SNOMED CT.
+          </p>
+          <ul className="space-y-3 pt-2 text-sm text-teal-50">
+            <li className="flex items-center gap-2.5">
+              <Check className="h-4 w-4 text-teal-200 shrink-0" />
+              <span>Deteksi dini nilai kritis pasien</span>
+            </li>
+            <li className="flex items-center gap-2.5">
+              <Check className="h-4 w-4 text-teal-200 shrink-0" />
+              <span>Laporan sinoptik histopatologi terstruktur</span>
+            </li>
+            <li className="flex items-center gap-2.5">
+              <Check className="h-4 w-4 text-teal-200 shrink-0" />
+              <span>Jejak audit otomatis setiap tindakan klinis</span>
+            </li>
+          </ul>
+        </div>
 
-          <div>
-            <label
-              htmlFor="login-name"
-              className="block text-sm font-medium text-[var(--color-ink-2)] mb-1.5"
-            >
-              Nama Praktisi
-            </label>
-            <input
-              id="login-name"
-              type="text"
-              required
-              value={practitionerName}
-              onChange={(e) => setPractitionerName(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] text-sm text-[var(--color-ink)]"
-            />
-          </div>
+        <p className="text-xs text-teal-200">
+          Instalasi Laboratorium & Patologi Rumah Sakit
+        </p>
+      </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label
-                htmlFor="login-pin"
-                className="block text-sm font-medium text-[var(--color-ink-2)]"
-              >
-                PIN Akses (Simulasi)
-              </label>
-              <span className="text-xs font-mono text-[var(--color-muted)]">
-                Default: 1234
-              </span>
+      {/* Panel Kanan: Form Masuk */}
+      <div className="lg:col-span-7 flex items-center justify-center px-5 py-12">
+        <div className="w-full max-w-md space-y-6">
+          <div className="lg:hidden flex items-center gap-2.5 mb-2">
+            <div className="h-9 w-9 rounded-lg bg-[var(--color-accent)] text-white flex items-center justify-center">
+              <Activity className="h-5 w-5" />
             </div>
-            <input
-              id="login-pin"
-              type="password"
-              required
-              value={accessPin}
-              onChange={(e) => setAccessPin(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] text-sm font-mono text-[var(--color-ink)]"
-            />
+            <span className="text-lg font-bold text-[var(--color-ink)]">
+              SIMRS Patologi
+            </span>
           </div>
 
-          <button
-            type="submit"
-            className="w-full h-11 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          <div>
+            <h1 className="text-2xl font-bold text-[var(--color-ink)]">
+              Masuk ke Ruang Kerja
+            </h1>
+            <p className="text-sm text-[var(--color-muted)] mt-1">
+              Pilih peran praktisi untuk menyesuaikan akses dan antrean tugas Anda.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleSubmit}
+            className="card-elevated p-6 space-y-5"
           >
-            Masuk ke Workspace
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </form>
+            <fieldset className="space-y-2.5">
+              <legend className="text-xs font-semibold text-[var(--color-ink-2)] mb-1">
+                Peran Praktisi
+              </legend>
+              {ROLE_OPTIONS.map((item) => {
+                const Icon = item.icon;
+                const active = selectedRole === item.role;
+                return (
+                  <button
+                    key={item.role}
+                    type="button"
+                    onClick={() => handleSelectRole(item.role)}
+                    className={`w-full text-left px-3.5 py-3 rounded-[var(--radius-control)] border flex items-start gap-3 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)]'
+                        : 'border-[var(--color-rule)] bg-[var(--color-surface)] hover:bg-[var(--color-paper)]'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-5 w-5 mt-0.5 shrink-0 ${
+                        active
+                          ? 'text-[var(--color-accent)]'
+                          : 'text-[var(--color-muted)]'
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-[var(--color-ink)]">
+                        {item.role}
+                      </p>
+                      <p className="text-xs text-[var(--color-muted)] mt-0.5 leading-snug">
+                        {item.summary}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </fieldset>
+
+            <div>
+              <label
+                htmlFor="login-name"
+                className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
+              >
+                Nama Praktisi
+              </label>
+              <input
+                id="login-name"
+                type="text"
+                required
+                value={practitionerName}
+                onChange={(e) => setPractitionerName(e.target.value)}
+                className="w-full h-10 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] text-sm text-[var(--color-ink)]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-10 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              Masuk ke Workspace
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );
