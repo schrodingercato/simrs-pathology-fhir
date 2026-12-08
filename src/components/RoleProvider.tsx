@@ -1,13 +1,12 @@
 'use client';
 
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useSyncExternalStore } from 'react';
 import type { UserRole } from '@/types/simrs';
 
 export interface RoleIdentity {
   role: UserRole;
   actorName: string;
   department: string;
-  badgeColor: string;
 }
 
 export const ROLE_IDENTITIES: Record<UserRole, RoleIdentity> = {
@@ -15,38 +14,127 @@ export const ROLE_IDENTITIES: Record<UserRole, RoleIdentity> = {
     role: 'Dokter Pengirim',
     actorName: 'dr. Aditya Pratama, Sp.JP',
     department: 'Poli Jantung & IGD',
-    badgeColor: 'bg-sky-50 text-sky-700 border-sky-200',
   },
   'Analis Lab / ATLM': {
     role: 'Analis Lab / ATLM',
     actorName: 'Rina Marlina, A.Md.AK',
     department: 'Unit Pre-Analitik & Hematologi',
-    badgeColor: 'bg-teal-50 text-teal-700 border-teal-200',
   },
   'Dokter Spesialis Patologi': {
     role: 'Dokter Spesialis Patologi',
     actorName: 'dr. Maya Indriani, Sp.PK',
-    department: 'Instalasi Patologi Klinik & Anatomi',
-    badgeColor: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    department: 'Instalasi Patologi',
   },
 };
 
+interface StoredSession {
+  role: UserRole;
+  actorName: string;
+}
+
 interface RoleContextValue {
+  hydrated: boolean;
+  isAuthenticated: boolean;
   currentRole: UserRole;
   identity: RoleIdentity;
+  login: (role: UserRole, customName?: string) => void;
+  logout: () => void;
   setCurrentRole: (role: UserRole) => void;
+}
+
+const STORAGE_KEY = 'simrs_patologi_session_v1';
+const SESSION_EVENT = 'simrs-session-change';
+
+function subscribeHydration() {
+  return () => {};
+}
+
+function subscribeSession(callback: () => void) {
+  window.addEventListener('storage', callback);
+  window.addEventListener(SESSION_EVENT, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(SESSION_EVENT, callback);
+  };
+}
+
+function getSessionSnapshot(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 const RoleContext = createContext<RoleContextValue | undefined>(undefined);
 
 export function RoleProvider({ children }: { children: React.ReactNode }) {
-  const [currentRole, setCurrentRole] = useState<UserRole>('Dokter Pengirim');
+  const hydrated = useSyncExternalStore(
+    subscribeHydration,
+    () => true,
+    () => false
+  );
+  const rawSession = useSyncExternalStore(
+    subscribeSession,
+    getSessionSnapshot,
+    () => null
+  );
+
+  let parsedSession: StoredSession | null = null;
+  if (rawSession) {
+    try {
+      const candidate = JSON.parse(rawSession) as StoredSession;
+      if (candidate.role && ROLE_IDENTITIES[candidate.role]) {
+        parsedSession = candidate;
+      }
+    } catch {
+      parsedSession = null;
+    }
+  }
+
+  const isAuthenticated = Boolean(parsedSession);
+  const currentRole: UserRole = parsedSession?.role ?? 'Dokter Pengirim';
+  const baseIdentity = ROLE_IDENTITIES[currentRole];
+  const identity: RoleIdentity = {
+    ...baseIdentity,
+    actorName: parsedSession?.actorName?.trim() || baseIdentity.actorName,
+  };
+
+  const writeSession = (session: StoredSession | null) => {
+    try {
+      if (session) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEY);
+      }
+      window.dispatchEvent(new Event(SESSION_EVENT));
+    } catch {
+      // Abaikan jika storage tidak tersedia
+    }
+  };
+
+  const login = (role: UserRole, customName?: string) => {
+    const cleanName = customName?.trim() || ROLE_IDENTITIES[role].actorName;
+    writeSession({ role, actorName: cleanName });
+  };
+
+  const logout = () => {
+    writeSession(null);
+  };
+
+  const setCurrentRole = (role: UserRole) => {
+    writeSession({ role, actorName: ROLE_IDENTITIES[role].actorName });
+  };
 
   return (
     <RoleContext.Provider
       value={{
+        hydrated,
+        isAuthenticated,
         currentRole,
-        identity: ROLE_IDENTITIES[currentRole],
+        identity,
+        login,
+        logout,
         setCurrentRole,
       }}
     >

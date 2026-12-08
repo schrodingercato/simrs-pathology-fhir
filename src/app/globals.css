@@ -1,21 +1,70 @@
+/* Hallmark design tokens: clinical paper, deep slate-green ink, 1px rules */
 @import "tailwindcss";
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --color-paper: #faf9f6;
+  --color-paper-2: #f3f1ec;
+  --color-surface: #ffffff;
+  --color-ink: #16221f;
+  --color-ink-2: #33443f;
+  --color-muted: #5d6f69;
+  --color-rule: #e2dfd7;
+  --color-rule-strong: #c8c3b8;
+  --color-accent: #0f766e;
+  --color-accent-deep: #115e59;
+  --color-accent-soft: #e6f4f1;
+  --color-accent-ink: #ffffff;
+  --color-critical: #b91c1c;
+  --color-critical-soft: #fef2f2;
+  --color-critical-rule: #fecaca;
+  --color-warn: #92400e;
+  --color-warn-soft: #fffbeb;
+  --color-focus: #0d9488;
+  --radius-card: 10px;
+  --radius-control: 8px;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--color-paper);
+  --color-foreground: var(--color-ink);
+  --font-display: var(--font-schibsted);
+  --font-sans: var(--font-instrument);
+  --font-mono: var(--font-dm-mono);
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  overflow-x: clip;
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-schibsted), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media print {
@@ -23,5 +72,10 @@ body {
   header,
   .no-print {
     display: none !important;
+  }
+
+  body {
+    background: #ffffff;
+    color: #000000;
   }
 }

@@ -1,24 +1,35 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
+import {
+  DM_Mono,
+  Instrument_Sans,
+  Schibsted_Grotesk,
+} from 'next/font/google';
 import './globals.css';
 import { RoleProvider } from '@/components/RoleProvider';
 import { Sidebar } from '@/components/Sidebar';
 import { isSupabaseConfigured } from '@/lib/supabase';
 
-const geistSans = Geist({
-  variable: '--font-geist-sans',
+const schibsted = Schibsted_Grotesk({
+  variable: '--font-schibsted',
   subsets: ['latin'],
+  weight: ['600', '700'],
 });
 
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
+const instrument = Instrument_Sans({
+  variable: '--font-instrument',
   subsets: ['latin'],
+  weight: ['400', '500', '600'],
+});
+
+const dmMono = DM_Mono({
+  variable: '--font-dm-mono',
+  subsets: ['latin'],
+  weight: ['400', '500'],
 });
 
 export const metadata: Metadata = {
-  title: 'SIMRS Patologi | HL7 FHIR R4, LOINC, SNOMED CT',
-  description:
-    'Sistem Informasi Manajemen Rumah Sakit Modul Patologi Klinik & Patologi Anatomi Berstandar Internasional',
+  title: 'SIMRS Patologi',
+  description: 'Sistem Informasi Manajemen Patologi Klinik dan Patologi Anatomi',
 };
 
 export default function RootLayout({
@@ -29,9 +40,9 @@ export default function RootLayout({
   return (
     <html
       lang="id"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${schibsted.variable} ${instrument.variable} ${dmMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-slate-50 text-slate-900">
+      <body className="min-h-full">
         <RoleProvider>
           <Sidebar supabaseReady={isSupabaseConfigured}>{children}</Sidebar>
         </RoleProvider>

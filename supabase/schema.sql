@@ -122,6 +122,11 @@ ALTER TABLE specimens DISABLE ROW LEVEL SECURITY;
 ALTER TABLE lab_results DISABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs DISABLE ROW LEVEL SECURITY;
 
+-- Hak akses untuk role anon & authenticated (prototipe tim)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+
 -- ----------------------------------------------------------------------------
 -- 3. SEED DATA OTOMATIS
 -- ----------------------------------------------------------------------------
