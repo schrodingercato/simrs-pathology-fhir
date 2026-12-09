@@ -6,9 +6,17 @@ Panduan cepat untuk 4 anggota tim agar dapat bekerja paralel di *branch* masing-
 
 ## A. Langkah Setup Awal (Untuk Semua Anggota Tim)
 
+> **WAJIB AGAR TERCATAT SEBAGAI CONTRIBUTOR DI GITHUB:**
+> Sebelum melakukan `git commit` pertama kali, pastikan email Git lokal Anda **sama persis** dengan email yang terdaftar di akun GitHub Anda:
+> ```bash
+> git config --global user.name "UsernameGitHubKamu"
+> git config --global user.email "email-yang-terdaftar-di-github@contoh.com"
+> ```
+> Setelah pekerjaan selesai, wajib **Push ke branch sendiri -> buat Pull Request ke `main`** agar nama Anda otomatis muncul di daftar **Contributors** GitHub saat di-merge.
+
 1. **Clone repositori & masuk ke folder proyek:**
    ```bash
-   git clone <URL_REPO_GITHUB>
+   git clone https://github.com/schrodingercato/simrs-pathology-fhir.git
    cd simrs-pathology-fhir
    ```
 2. **Pindah ke branch tugas masing-masing:**

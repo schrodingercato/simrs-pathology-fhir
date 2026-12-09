@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import { CheckCircle2, Printer, Send, User } from 'lucide-react';
+import { ReportQrCode } from '@/components/ReportQrCode';
 import { useUserRole } from '@/components/RoleProvider';
 import {
   MOCK_LAB_ORDERS,
@@ -12,6 +14,7 @@ import {
 import { cn, formatDateTime } from '@/lib/utils';
 
 type DokterTab = 'workspace' | 'print';
+type PrintSample = 'clinical' | 'anatomical';
 
 function calculateAge(birthDate: string): number {
   const dob = new Date(birthDate);
@@ -28,6 +31,7 @@ function calculateAge(birthDate: string): number {
 export default function DokterPortalPage() {
   const { identity } = useUserRole();
   const [activeTab, setActiveTab] = useState<DokterTab>('workspace');
+  const [printSample, setPrintSample] = useState<PrintSample>('clinical');
   const [selectedPatientId, setSelectedPatientId] = useState(
     MOCK_PATIENTS[0].id
   );
@@ -82,7 +86,7 @@ export default function DokterPortalPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-ink)]">
             Portal Dokter Pengirim
@@ -103,7 +107,7 @@ export default function DokterPortalPage() {
                 : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
             )}
           >
-            Order & Riwayat
+            Order &amp; Riwayat
           </button>
           <button
             type="button"
@@ -165,9 +169,9 @@ export default function DokterPortalPage() {
                   }
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 >
-                  <option value="routine">Routine (Reguler)</option>
-                  <option value="urgent">Urgent (Segera)</option>
-                  <option value="stat">STAT (Cito)</option>
+                  <option value="routine">Routine (SLA 4 jam)</option>
+                  <option value="urgent">Urgent (SLA 2 jam)</option>
+                  <option value="stat">STAT / Cito (SLA 60 mnt)</option>
                 </select>
               </div>
             </div>
@@ -191,7 +195,7 @@ export default function DokterPortalPage() {
 
             <div>
               <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Catatan & Indikasi Klinis
+                Catatan &amp; Indikasi Klinis
               </label>
               <textarea
                 rows={4}
@@ -337,49 +341,174 @@ export default function DokterPortalPage() {
       )}
 
       {activeTab === 'print' && (
-        <div className="card-elevated p-6 space-y-5 max-w-2xl">
-          <div className="flex items-center justify-between border-b border-[var(--color-rule)] pb-4">
-            <h2 className="text-base font-bold text-[var(--color-ink)]">
-              Pratinjau Laporan Diagnostik
-            </h2>
+        <div className="space-y-4 max-w-3xl">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] p-1">
+              <button
+                type="button"
+                onClick={() => setPrintSample('clinical')}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer',
+                  printSample === 'clinical'
+                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                    : 'text-[var(--color-muted)]'
+                )}
+              >
+                Contoh Patologi Klinik
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintSample('anatomical')}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer',
+                  printSample === 'anatomical'
+                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                    : 'text-[var(--color-muted)]'
+                )}
+              >
+                Contoh Patologi Anatomi (Slide H&amp;E)
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => window.print()}
-              className="no-print h-9 px-3.5 rounded-[var(--radius-control)] bg-[var(--color-ink)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-4 rounded-[var(--radius-control)] bg-[var(--color-ink)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="h-3.5 w-3.5" />
-              Cetak PDF
+              Cetak / Simpan PDF
             </button>
           </div>
 
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-xs text-[var(--color-muted)]">Pasien</dt>
-              <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
-                Budi Santoso (RM-2026-001)
-              </dd>
+          <div className="card-elevated p-6 sm:p-8 space-y-6 bg-white">
+            {/* Kop Laporan */}
+            <div className="flex items-start justify-between gap-4 border-b-2 border-[var(--color-ink)] pb-4">
+              <div>
+                <p className="text-base font-bold text-[var(--color-ink)]">
+                  INSTALASI PATOLOGI KLINIK &amp; PATOLOGI ANATOMI
+                </p>
+                <p className="text-xs text-[var(--color-muted)] mt-0.5">
+                  Laporan Hasil Diagnostik Berstandar HL7 FHIR R4, LOINC &amp; SNOMED CT
+                </p>
+              </div>
+              <div className="text-right text-xs font-mono text-[var(--color-muted)]">
+                <p className="font-semibold text-[var(--color-ink)]">
+                  {printSample === 'clinical'
+                    ? 'ORD-PAT-2026-0001'
+                    : 'ORD-PAT-2026-0002'}
+                </p>
+                <p>
+                  {printSample === 'clinical' ? 'RM-2026-001' : 'RM-2026-002'}
+                </p>
+              </div>
             </div>
-            <div>
-              <dt className="text-xs text-[var(--color-muted)]">Pemeriksaan</dt>
-              <dd className="text-[var(--color-ink)] mt-0.5">
-                Troponin I.cardiac (LOINC 10839-9)
-              </dd>
+
+            {printSample === 'clinical' ? (
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <div>
+                  <dt className="text-xs text-[var(--color-muted)]">Pasien</dt>
+                  <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
+                    Budi Santoso (RM-2026-001)
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--color-muted)]">
+                    Dokter pengirim
+                  </dt>
+                  <dd className="text-[var(--color-ink)] mt-0.5">
+                    dr. Aditya Pratama, Sp.JP
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--color-muted)]">
+                    Pemeriksaan (LOINC 10839-9)
+                  </dt>
+                  <dd className="text-[var(--color-ink)] mt-0.5">
+                    Troponin I.cardiac (Serum SST)
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--color-muted)]">
+                    Hasil &amp; Nilai Rujukan (0.00 - 0.04 ng/mL)
+                  </dt>
+                  <dd className="font-mono font-bold text-[var(--color-critical)] mt-0.5">
+                    1.85 ng/mL (CRITICAL HIGH)
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <div className="space-y-4">
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <dt className="text-xs text-[var(--color-muted)]">Pasien</dt>
+                    <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
+                      Siti Aminah Wijaya (RM-2026-002)
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[var(--color-muted)]">
+                      Pemeriksaan (LOINC 22637-3)
+                    </dt>
+                    <dd className="text-[var(--color-ink)] mt-0.5">
+                      Biopsi Jaringan Payudara (Histopatologi)
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs text-[var(--color-muted)]">
+                      Kesimpulan Sinoptik
+                    </dt>
+                    <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
+                      Invasive Carcinoma of No Special Type (NST) — Nottingham Grade 2 (Score 6/9), ukuran 2.4 cm. Rekomendasi panel IHK: ER, PR, HER2, Ki-67.
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[var(--color-ink-2)]">
+                    Dokumentasi Mikroskopis (Pulasan H&amp;E)
+                  </p>
+                  <div className="relative h-52 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
+                    <Image
+                      src="/images/histopathology-breast.jpg"
+                      alt="Dokumentasi mikroskopis histopatologi payudara"
+                      fill
+                      sizes="(max-width: 768px) 100vw, 680px"
+                      className="object-cover"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Footer Verifikasi QR + Penandatangan */}
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--color-rule)] pt-4">
+              <div className="flex items-center gap-3">
+                <ReportQrCode
+                  value={`SIMRS-VERIFIED:${
+                    printSample === 'clinical'
+                      ? 'ORD-PAT-2026-0001'
+                      : 'ORD-PAT-2026-0002'
+                  }`}
+                />
+                <div className="text-xs text-[var(--color-muted)]">
+                  <p className="font-semibold text-[var(--color-ink)]">
+                    Verifikasi Elektronik Sah
+                  </p>
+                  <p>Pindai QR untuk validasi FHIR DiagnosticReport</p>
+                </div>
+              </div>
+
+              <div className="text-right text-xs">
+                <p className="text-[var(--color-muted)]">Penanggung Jawab</p>
+                <p className="font-bold text-[var(--color-ink)] mt-5">
+                  dr. Maya Indriani, Sp.PK
+                </p>
+                <p className="text-[var(--color-muted)]">
+                  Dokter Spesialis Patologi
+                </p>
+              </div>
             </div>
-            <div>
-              <dt className="text-xs text-[var(--color-muted)]">Hasil</dt>
-              <dd className="font-mono font-semibold text-[var(--color-critical)] mt-0.5">
-                1.85 ng/mL (Critical high)
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[var(--color-muted)]">
-                Penanggung jawab
-              </dt>
-              <dd className="text-[var(--color-ink)] mt-0.5">
-                dr. Maya Indriani, Sp.PK
-              </dd>
-            </div>
-          </dl>
+          </div>
         </div>
       )}
     </div>

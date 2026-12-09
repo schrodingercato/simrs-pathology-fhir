@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import Image from 'next/image';
+import { CheckCircle2, Printer } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
+import { SpecimenBarcode } from '@/components/SpecimenBarcode';
 import { MOCK_LAB_ORDERS, MOCK_SPECIMENS } from '@/lib/mock-data';
 import { cn } from '@/lib/utils';
 
@@ -28,7 +30,7 @@ export default function LabWorkbenchPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-ink)]">
             Workbench Laboratorium
@@ -104,6 +106,28 @@ export default function LabWorkbenchPage() {
               />
             </div>
 
+            {/* Pratinjau Stiker Barcode Tabung */}
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--color-muted)]">
+                  Pratinjau Label Tabung Spesimen
+                </span>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="no-print text-xs font-semibold text-[var(--color-accent)] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Cetak label
+                </button>
+              </div>
+              <SpecimenBarcode
+                code={barcodeInput || 'SPEC-2026-0000'}
+                snomedCode="122575003"
+                subtitle="Instalasi Patologi • Pre-Analitik"
+              />
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
                 Kondisi Spesimen
@@ -151,7 +175,8 @@ export default function LabWorkbenchPage() {
               {MOCK_SPECIMENS.map((spec) => (
                 <div
                   key={spec.id}
-                  className="p-4 px-5 flex items-center justify-between text-sm"
+                  onClick={() => setBarcodeInput(spec.barcode)}
+                  className="p-4 px-5 flex items-center justify-between text-sm hover:bg-[var(--color-paper)] cursor-pointer transition-colors"
                 >
                   <div>
                     <p className="font-mono font-semibold text-[var(--color-ink)]">
@@ -172,7 +197,7 @@ export default function LabWorkbenchPage() {
       )}
 
       {activeTab === 'entry' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           <div className="card-elevated p-6 space-y-4">
             <h2 className="text-base font-bold text-[var(--color-ink)]">
               Patologi Klinik (Kuantitatif)
@@ -204,8 +229,24 @@ export default function LabWorkbenchPage() {
 
           <div className="card-elevated p-6 space-y-4">
             <h2 className="text-base font-bold text-[var(--color-ink)]">
-              Patologi Anatomi (Sinoptik)
+              Patologi Anatomi (Sinoptik &amp; Slide H&amp;E)
             </h2>
+
+            <div className="space-y-1.5">
+              <div className="relative h-44 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
+                <Image
+                  src="/images/histopathology-breast.jpg"
+                  alt="Slide mikroskopis histopatologi biopsi payudara H&E"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 480px"
+                  className="object-cover"
+                />
+              </div>
+              <p className="text-[11px] text-[var(--color-muted)]">
+                Preparat Biopsi Payudara — Pulasan H&amp;E (LOINC 22637-3)
+              </p>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
                 Nottingham Histologic Grade

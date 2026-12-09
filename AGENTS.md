@@ -33,7 +33,7 @@ Proyek ini menggunakan **Next.js App Router + TypeScript + Tailwind CSS + Supaba
 
 | Peran | Branch GitHub | Folder / File yang Dimiliki (EKSLUSIF) |
 | :--- | :--- | :--- |
-| **Lead Architect** | `main` | `supabase/schema.sql`, `src/types/simrs.ts`, `src/lib/*`, `src/components/*`, `src/app/layout.tsx`, `src/app/page.tsx` |
+| **Lead Architect** | `main` | `supabase/schema.sql`, `src/types/simrs.ts`, `src/lib/*`, `src/components/*`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/api/audit/`, `src/app/api/satusehat/`, `public/images/*` |
 | **Anggota 1 (Frontend Dokter)** | `feat/anggota-1-portal-dokter` | `src/app/dokter/` |
 | **Anggota 2 (Frontend Lab/PA)** | `feat/anggota-2-workbench-lab` | `src/app/lab/` |
 | **Anggota 3 (Backend Orders)** | `feat/anggota-3-api-orders-specimens` | `src/app/api/orders/` |
@@ -118,7 +118,9 @@ Seluruh tipe TypeScript yang cocok dengan tabel di bawah ini tersedia di **`src/
 
 - Tipe data lengkap: `src/types/simrs.ts` (`Patient`, `LoincTest`, `LabOrder`, `Specimen`, `LabResult`, `AuditLog`, `FHIRServiceRequest`, `FHIRDiagnosticReport`, `SynopticPathologyData`, `UserRole`).
 - Supabase client & flag koneksi: `src/lib/supabase.ts` (`supabase`, `isSupabaseConfigured`).
-- Helper Audit Log: `src/lib/audit.ts` (`recordAuditLog`).
+- Helper Audit Log: `src/lib/audit.ts` (`recordAuditLog`) dan endpoint `POST /api/audit`.
+- Helper Klinis & SATUSEHAT: `src/lib/clinical.ts` (`evaluateTatStatus`, `buildSatusehatServiceRequest`) dan endpoint `GET/POST /api/satusehat`.
+- Komponen Visual Bersama: `src/components/SpecimenBarcode.tsx` dan `src/components/ReportQrCode.tsx`.
 - Helper Role Switcher Client: `src/components/RoleProvider.tsx` (`useUserRole()`).
 - Fallback Data (jika `.env.local` belum diisi): `src/lib/mock-data.ts`.
 

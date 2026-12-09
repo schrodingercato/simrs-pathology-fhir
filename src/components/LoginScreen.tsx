@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import {
   Activity,
   ArrowRight,
@@ -54,10 +55,23 @@ export function LoginScreen() {
 
   return (
     <div className="min-h-screen bg-[var(--color-paper)] grid grid-cols-1 lg:grid-cols-12">
-      {/* Panel Kiri: Identitas Klinis */}
-      <div className="hidden lg:flex lg:col-span-5 bg-[#0F766E] text-white p-12 flex-col justify-between">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-white/15 flex items-center justify-center">
+      {/* Panel Kiri: Visual Laboratorium Klinis + Identitas */}
+      <div className="hidden lg:flex lg:col-span-5 relative overflow-hidden bg-[#0F766E] text-white p-12 flex-col justify-between">
+        <Image
+          src="/images/login-lab.jpg"
+          alt="Aktivitas preparasi spesimen laboratorium klinis"
+          fill
+          priority
+          sizes="42vw"
+          className="object-cover object-center opacity-35 mix-blend-luminosity"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#083B37]/95 via-[#0F766E]/80 to-[#0F766E]/70"
+        />
+
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="h-10 w-10 rounded-xl bg-white/15 backdrop-blur-xs border border-white/20 flex items-center justify-center">
             <Activity className="h-5 w-5 text-white" />
           </div>
           <span className="text-lg font-bold tracking-tight">
@@ -65,32 +79,32 @@ export function LoginScreen() {
           </span>
         </div>
 
-        <div className="space-y-6 max-w-sm">
+        <div className="relative z-10 space-y-6 max-w-sm">
           <h2 className="text-3xl font-bold leading-tight text-white">
             Ruang kerja terpadu Patologi Klinik dan Patologi Anatomi.
           </h2>
           <p className="text-sm text-teal-100 leading-relaxed">
             Alur permintaan CPOE, pelacakan spesimen, hingga pelaporan diagnostik
-            berstandar HL7 FHIR R4, LOINC, dan SNOMED CT.
+            berstandar HL7 FHIR R4, SATUSEHAT, LOINC, dan SNOMED CT.
           </p>
           <ul className="space-y-3 pt-2 text-sm text-teal-50">
             <li className="flex items-center gap-2.5">
               <Check className="h-4 w-4 text-teal-200 shrink-0" />
-              <span>Deteksi dini nilai kritis pasien</span>
+              <span>Pemantauan Turnaround Time (TAT) &amp; SLA</span>
             </li>
             <li className="flex items-center gap-2.5">
               <Check className="h-4 w-4 text-teal-200 shrink-0" />
-              <span>Laporan sinoptik histopatologi terstruktur</span>
+              <span>Protokol Read-Back nilai kritis (KARS/JCI)</span>
             </li>
             <li className="flex items-center gap-2.5">
               <Check className="h-4 w-4 text-teal-200 shrink-0" />
-              <span>Jejak audit otomatis setiap tindakan klinis</span>
+              <span>Siap sinkronisasi HL7 FHIR R4 SATUSEHAT</span>
             </li>
           </ul>
         </div>
 
-        <p className="text-xs text-teal-200">
-          Instalasi Laboratorium & Patologi Rumah Sakit
+        <p className="relative z-10 text-xs text-teal-200">
+          Instalasi Laboratorium &amp; Patologi Rumah Sakit
         </p>
       </div>
 
