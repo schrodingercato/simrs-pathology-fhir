@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Activity,
   FlaskConical,
   LayoutDashboard,
   LogOut,
@@ -95,8 +95,14 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
       >
         <div className="h-14 px-5 border-b border-[var(--color-rule)] flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="h-7 w-7 rounded-lg bg-[var(--color-accent)] text-white flex items-center justify-center">
-              <Activity className="h-4 w-4" />
+            <div className="h-8 w-8 rounded-lg border border-[var(--color-rule)] bg-white overflow-hidden flex items-center justify-center shrink-0">
+              <Image
+                src="/images/logo-rs.jpg"
+                alt="Logo SIMRS Patologi"
+                width={32}
+                height={32}
+                className="object-contain p-0.5"
+              />
             </div>
             <span className="text-sm font-bold tracking-tight text-[var(--color-ink)]">
               SIMRS Patologi

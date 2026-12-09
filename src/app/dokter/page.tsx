@@ -380,24 +380,52 @@ export default function DokterPortalPage() {
             </button>
           </div>
 
-          <div className="card-elevated p-6 sm:p-8 space-y-6 bg-white">
-            {/* Kop Laporan */}
-            <div className="flex items-start justify-between gap-4 border-b-2 border-[var(--color-ink)] pb-4">
-              <div>
-                <p className="text-base font-bold text-[var(--color-ink)]">
-                  INSTALASI PATOLOGI KLINIK &amp; PATOLOGI ANATOMI
-                </p>
-                <p className="text-xs text-[var(--color-muted)] mt-0.5">
-                  Laporan Hasil Diagnostik Berstandar HL7 FHIR R4, LOINC &amp; SNOMED CT
-                </p>
+          <div className="relative card-elevated p-6 sm:p-8 pl-8 sm:pl-10 space-y-6 bg-white overflow-hidden">
+            {/* Aksen garis kop surat medis (mengikuti template kop-rs) */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 w-1.5 bg-[var(--color-accent)]"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-y-0 left-2.5 w-px bg-[var(--color-accent)]/40"
+            />
+
+            {/* Kop Surat Resmi RS */}
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-[var(--color-accent)] pb-4">
+              <div className="flex items-start gap-3.5">
+                <div className="h-14 w-14 rounded-lg border border-[var(--color-rule)] bg-white overflow-hidden flex items-center justify-center shrink-0">
+                  <Image
+                    src="/images/logo-rs.jpg"
+                    alt="Logo RS Pendidikan SIMRS Patologi"
+                    width={56}
+                    height={56}
+                    className="object-contain p-1"
+                  />
+                </div>
+                <div>
+                  <p className="text-base font-bold text-[var(--color-ink)] leading-tight">
+                    RS PENDIDIKAN SIMRS PATOLOGI
+                  </p>
+                  <p className="text-xs font-semibold text-[var(--color-accent)] mt-0.5">
+                    Departemen Patologi &amp; Laboratorium Diagnostik
+                  </p>
+                  <p className="text-[11px] text-[var(--color-muted)] mt-1">
+                    Jl. Kesehatan No. 45, Jakarta • ISO 15189 • KARS Accredited
+                  </p>
+                </div>
               </div>
-              <div className="text-right text-xs font-mono text-[var(--color-muted)]">
-                <p className="font-semibold text-[var(--color-ink)]">
+
+              <div className="sm:text-right text-xs">
+                <p className="font-bold text-[var(--color-accent)]">
+                  LAPORAN DIAGNOSTIK PATOLOGI
+                </p>
+                <p className="font-mono font-semibold text-[var(--color-ink)] mt-1">
                   {printSample === 'clinical'
                     ? 'ORD-PAT-2026-0001'
                     : 'ORD-PAT-2026-0002'}
                 </p>
-                <p>
+                <p className="font-mono text-[var(--color-muted)]">
                   {printSample === 'clinical' ? 'RM-2026-001' : 'RM-2026-002'}
                 </p>
               </div>
@@ -480,8 +508,8 @@ export default function DokterPortalPage() {
               </div>
             )}
 
-            {/* Footer Verifikasi QR + Penandatangan */}
-            <div className="flex items-center justify-between gap-4 border-t border-[var(--color-rule)] pt-4">
+            {/* Footer Verifikasi QR + Stempel Resmi + Penandatangan */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 border-t border-[var(--color-rule)] pt-5">
               <div className="flex items-center gap-3">
                 <ReportQrCode
                   value={`SIMRS-VERIFIED:${
@@ -495,17 +523,29 @@ export default function DokterPortalPage() {
                     Verifikasi Elektronik Sah
                   </p>
                   <p>Pindai QR untuk validasi FHIR DiagnosticReport</p>
+                  <p className="text-[10px] mt-1">
+                    KARS Accredited • Confidential Medical Report
+                  </p>
                 </div>
               </div>
 
-              <div className="text-right text-xs">
-                <p className="text-[var(--color-muted)]">Penanggung Jawab</p>
-                <p className="font-bold text-[var(--color-ink)] mt-5">
-                  dr. Maya Indriani, Sp.PK
-                </p>
-                <p className="text-[var(--color-muted)]">
-                  Dokter Spesialis Patologi
-                </p>
+              <div className="relative flex items-center gap-4 sm:justify-end">
+                <Image
+                  src="/images/stempel-patologi.jpg"
+                  alt="Stempel Resmi Laboratorium Patologi"
+                  width={92}
+                  height={92}
+                  className="object-contain mix-blend-multiply opacity-85 -rotate-6 select-none"
+                />
+                <div className="text-right text-xs">
+                  <p className="text-[var(--color-muted)]">Penanggung Jawab</p>
+                  <p className="font-bold text-[var(--color-ink)] mt-7">
+                    dr. Maya Indriani, Sp.PK
+                  </p>
+                  <p className="text-[var(--color-muted)]">
+                    Dokter Spesialis Patologi
+                  </p>
+                </div>
               </div>
             </div>
           </div>

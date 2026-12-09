@@ -3,7 +3,6 @@
 import React, { useState } from 'react';
 import Image from 'next/image';
 import {
-  Activity,
   ArrowRight,
   Check,
   FlaskConical,
@@ -71,8 +70,14 @@ export function LoginScreen() {
         />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-white/15 backdrop-blur-xs border border-white/20 flex items-center justify-center">
-            <Activity className="h-5 w-5 text-white" />
+          <div className="h-11 w-11 rounded-xl bg-white shadow-sm overflow-hidden flex items-center justify-center shrink-0">
+            <Image
+              src="/images/logo-rs.jpg"
+              alt="Logo RS SIMRS Patologi"
+              width={44}
+              height={44}
+              className="object-contain p-1"
+            />
           </div>
           <span className="text-lg font-bold tracking-tight">
             SIMRS Patologi
@@ -112,8 +117,14 @@ export function LoginScreen() {
       <div className="lg:col-span-7 flex items-center justify-center px-5 py-12">
         <div className="w-full max-w-md space-y-6">
           <div className="lg:hidden flex items-center gap-2.5 mb-2">
-            <div className="h-9 w-9 rounded-lg bg-[var(--color-accent)] text-white flex items-center justify-center">
-              <Activity className="h-5 w-5" />
+            <div className="h-9 w-9 rounded-lg border border-[var(--color-rule)] bg-white overflow-hidden flex items-center justify-center">
+              <Image
+                src="/images/logo-rs.jpg"
+                alt="Logo RS SIMRS Patologi"
+                width={36}
+                height={36}
+                className="object-contain p-0.5"
+              />
             </div>
             <span className="text-lg font-bold text-[var(--color-ink)]">
               SIMRS Patologi
