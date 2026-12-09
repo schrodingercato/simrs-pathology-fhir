@@ -30,6 +30,11 @@ const dmMono = DM_Mono({
 export const metadata: Metadata = {
   title: 'SIMRS Patologi',
   description: 'Sistem Informasi Manajemen Patologi Klinik dan Patologi Anatomi',
+  icons: {
+    icon: '/images/logo-rs.jpg',
+    shortcut: '/images/logo-rs.jpg',
+    apple: '/images/logo-rs.jpg',
+  },
 };
 
 export default function RootLayout({
