@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
 import { cn, formatDateTime } from '@/lib/utils';
+import { BatchOrderSuccess } from './_components/BatchOrderSuccess';
 import { CriticalAlertBanner } from './_components/CriticalAlertBanner';
 import { FhirPreview } from './_components/FhirPreview';
 import { OrderForm } from './_components/OrderForm';
+import { OrderSetPicker } from './_components/OrderSetPicker';
 import { OrderSuccess } from './_components/OrderSuccess';
 import { PatientCard } from './_components/PatientCard';
 import { ReportPreview } from './_components/ReportPreview';
@@ -21,7 +23,34 @@ import { ResultHistory } from './_components/ResultHistory';
 import { StatsStrip } from './_components/StatsStrip';
 import { useDokterData } from './_hooks/useDokterData';
 import { submitLabOrder } from './_lib/data';
-import type { CreatedOrderInfo, DokterTab, OrderDraft } from './_lib/types';
+import type { OrderSet } from './_lib/orderSets';
+import type { LabOrder, LoincTest, Patient } from '@/types/simrs';
+import type { CreatedOrderInfo, DataSource, DokterTab, OrderDraft } from './_lib/types';
+
+interface BatchResult {
+  setName: string;
+  created: CreatedOrderInfo[];
+  failed: string[];
+}
+
+function toCreatedInfo(
+  order: LabOrder,
+  patient: Patient,
+  test: LoincTest,
+  source: DataSource | undefined
+): CreatedOrderInfo {
+  return {
+    orderNumber: order.order_number,
+    fhirServiceRequestId: order.fhir_service_request_id ?? '-',
+    patientName: patient.full_name,
+    patientMrn: patient.mrn,
+    testName: test.test_name,
+    loincCode: test.code,
+    priority: order.priority,
+    source: source ?? 'mock-fallback',
+    createdAt: order.created_at ?? new Date().toISOString(),
+  };
+}
 
 const INITIAL_DRAFT: OrderDraft = {
   patient: null,
@@ -58,6 +87,7 @@ export default function DokterPortalPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedOrderInfo | null>(null);
+  const [batch, setBatch] = useState<BatchResult | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [printId, setPrintId] = useState<string | null>(null);
 
@@ -74,6 +104,7 @@ export default function DokterPortalPage() {
     setSubmitting(true);
     setSubmitError(null);
     setCreated(null);
+    setBatch(null);
 
     const notes = [
       effectiveDraft.clinicalNotes.trim(),
@@ -99,17 +130,7 @@ export default function DokterPortalPage() {
     }
 
     const order = response.order;
-    setCreated({
-      orderNumber: order.order_number,
-      fhirServiceRequestId: order.fhir_service_request_id ?? '-',
-      patientName: patient.full_name,
-      patientMrn: patient.mrn,
-      testName: test.test_name,
-      loincCode: test.code,
-      priority: order.priority,
-      source: response.source ?? 'mock-fallback',
-      createdAt: order.created_at ?? new Date().toISOString(),
-    });
+    setCreated(toCreatedInfo(order, patient, test, response.source));
     setDraft((prev) => ({ ...prev, clinicalNotes: '', diagnosisCode: '' }));
 
     if (response.source === 'supabase') {
@@ -117,6 +138,42 @@ export default function DokterPortalPage() {
     } else {
       addLocalOrder(order);
     }
+  };
+
+  /** Mengirim seluruh pemeriksaan dalam satu paket secara berurutan. */
+  const handleSubmitSet = async (set: OrderSet, tests: LoincTest[]) => {
+    const patient = effectiveDraft.patient;
+    if (!patient || tests.length === 0) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    setCreated(null);
+    setBatch(null);
+
+    const notes = effectiveDraft.clinicalNotes.trim() || set.defaultNotes;
+    const createdList: CreatedOrderInfo[] = [];
+    const failed: string[] = [];
+    let anySupabase = false;
+
+    for (const test of tests) {
+      const response = await submitLabOrder({
+        patient_id: patient.id,
+        doctor_name: identity.actorName,
+        loinc_code: test.code,
+        clinical_notes: `[${set.name}] ${notes}`,
+        priority: set.suggestedPriority,
+      });
+      if (response.ok && response.order) {
+        createdList.push(toCreatedInfo(response.order, patient, test, response.source));
+        if (response.source === 'supabase') anySupabase = true;
+        else addLocalOrder(response.order);
+      } else {
+        failed.push(`${test.code} (${response.error ?? 'gagal'})`);
+      }
+    }
+
+    setSubmitting(false);
+    setBatch({ setName: set.name, created: createdList, failed });
+    if (anySupabase) refresh();
   };
 
   const openOrder = (orderId: string) => {
@@ -244,6 +301,15 @@ export default function DokterPortalPage() {
           {activeTab === 'order' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-4">
+                {batch && (
+                  <BatchOrderSuccess
+                    setName={batch.setName}
+                    created={batch.created}
+                    failed={batch.failed}
+                    onDismiss={() => setBatch(null)}
+                    onViewHistory={() => setActiveTab('history')}
+                  />
+                )}
                 {created && (
                   <OrderSuccess
                     info={created}
@@ -267,6 +333,12 @@ export default function DokterPortalPage() {
                   patient={effectiveDraft.patient}
                   test={effectiveDraft.test}
                   orders={orders}
+                />
+                <OrderSetPicker
+                  patient={effectiveDraft.patient}
+                  catalog={catalog}
+                  submitting={submitting}
+                  onSubmitSet={handleSubmitSet}
                 />
                 <FhirPreview draft={effectiveDraft} doctorName={identity.actorName} />
               </div>
