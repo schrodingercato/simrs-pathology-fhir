@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ClipboardPlus,
   Database,
@@ -8,6 +8,7 @@ import {
   History,
   Loader2,
   RefreshCw,
+  Save,
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
 import { cn, formatDateTime } from '@/lib/utils';
@@ -21,6 +22,12 @@ import { PatientCard } from './_components/PatientCard';
 import { ReportPreview } from './_components/ReportPreview';
 import { ResultHistory } from './_components/ResultHistory';
 import { StatsStrip } from './_components/StatsStrip';
+import {
+  clearStoredDraft,
+  readStoredDraft,
+  useDraftAutosave,
+  type StoredDraft,
+} from './_hooks/useDraftAutosave';
 import { useDokterData } from './_hooks/useDokterData';
 import { submitLabOrder } from './_lib/data';
 import type { OrderSet } from './_lib/orderSets';
@@ -83,7 +90,14 @@ export default function DokterPortalPage() {
   } = useDokterData();
 
   const [activeTab, setActiveTab] = useState<DokterTab>('order');
-  const [draft, setDraft] = useState<OrderDraft>(INITIAL_DRAFT);
+  // Draf terakhir dari localStorage (null saat render server).
+  const [stored, setStored] = useState<StoredDraft | null>(readStoredDraft);
+  const [draft, setDraft] = useState<OrderDraft>(() => ({
+    ...INITIAL_DRAFT,
+    priority: stored?.priority ?? INITIAL_DRAFT.priority,
+    clinicalNotes: stored?.clinicalNotes ?? '',
+    diagnosisCode: stored?.diagnosisCode ?? '',
+  }));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedOrderInfo | null>(null);
@@ -91,11 +105,27 @@ export default function DokterPortalPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [printId, setPrintId] = useState<string | null>(null);
 
-  // Default pilihan: pasien & pemeriksaan pertama setelah data dimuat.
-  const effectiveDraft: OrderDraft = {
-    ...draft,
-    patient: draft.patient ?? patients[0] ?? null,
-    test: draft.test ?? catalog[0] ?? null,
+  // Default pilihan: draf tersimpan, lalu pasien & pemeriksaan pertama.
+  const effectiveDraft: OrderDraft = useMemo(
+    () => ({
+      ...draft,
+      patient:
+        draft.patient ??
+        patients.find((p) => p.id === stored?.patientId) ??
+        patients[0] ??
+        null,
+      test:
+        draft.test ?? catalog.find((t) => t.code === stored?.testCode) ?? catalog[0] ?? null,
+    }),
+    [draft, patients, catalog, stored]
+  );
+
+  const { savedAt } = useDraftAutosave(effectiveDraft, !loading && patients.length > 0);
+
+  const resetDraft = () => {
+    clearStoredDraft();
+    setStored(null);
+    setDraft(INITIAL_DRAFT);
   };
 
   const handleSubmit = async () => {
@@ -327,6 +357,21 @@ export default function DokterPortalPage() {
                   submitting={submitting}
                   errorMessage={submitError}
                 />
+                <div className="flex items-center justify-between text-[11px] text-[var(--color-muted)] px-1">
+                  <span className="inline-flex items-center gap-1">
+                    <Save className="h-3 w-3" />
+                    {savedAt
+                      ? `Draf tersimpan otomatis ${formatDateTime(savedAt)}`
+                      : 'Draf akan tersimpan otomatis'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetDraft}
+                    className="font-semibold text-[var(--color-accent)] hover:underline cursor-pointer"
+                  >
+                    Kosongkan draf
+                  </button>
+                </div>
               </div>
               <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-4">
                 <PatientCard
