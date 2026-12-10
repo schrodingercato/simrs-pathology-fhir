@@ -19,6 +19,12 @@ mencetak laporan diagnostik resmi.
   `useUserRole().identity.actorName`; notifikasi sukses menampilkan nomor order dan
   **FHIR ServiceRequest ID** (bisa disalin).
 - Pratinjau JSON **HL7 FHIR R4 ServiceRequest** dari draf order.
+- **Paket order cepat** (Nyeri Dada/SKA, Kontrol Diabetes, Pra-Operasi, Suspek Infeksi):
+  beberapa pemeriksaan dikirim sekaligus, satu ServiceRequest per tes.
+- **Autosave draf** ke `localStorage` sehingga isian tidak hilang saat halaman dimuat ulang.
+- **Label barcode tabung spesimen** (komponen `SpecimenBarcode`) yang bisa dicetak terpisah
+  setelah order terkirim.
+- Kartu pasien menampilkan 3 riwayat pemeriksaan terakhir.
 
 ### 2. Riwayat Hasil
 - Data order dari `GET /api/orders`, digabung dengan `lab_results` dan `specimens`.
@@ -29,7 +35,10 @@ mencetak laporan diagnostik resmi.
 - Grafik tren hasil numerik PK (SVG) dengan pita rujukan dan garis batas kritis.
 - Pelacak status order (Order → Spesimen → Analitik → Sementara → Final) dan
   indikator TAT/SLA.
-- Filter pencarian, jenis patologi, status, "hanya order saya", dan ekspor CSV.
+- Filter pencarian, jenis patologi, status, "hanya order saya", pengurutan,
+  paginasi, dan ekspor CSV.
+- **Pantauan TAT**: order yang mendekati / melewati SLA ditampilkan di atas riwayat.
+- Tombol **Salin ke CPPT** untuk menempel ringkasan hasil ke rekam medis (SOAP).
 
 ### 3. Cetak Laporan
 - Laporan diagnostik resmi: kop RS, identitas pasien + MRN, LOINC, nilai rujukan,
@@ -43,11 +52,14 @@ mencetak laporan diagnostik resmi.
 ```
 src/app/dokter/
 ├── page.tsx                  # Halaman utama (3 tab)
-├── _hooks/useDokterData.ts   # Hook pemuatan data + refresh
+├── _hooks/
+│   ├── useDokterData.ts      # Hook pemuatan data + refresh
+│   └── useDraftAutosave.ts   # Autosave draf order
 ├── _lib/
 │   ├── data.ts               # Akses Supabase / API + fallback mock
 │   ├── fhir.ts               # Builder FHIR ServiceRequest
-│   ├── format.ts             # Label, warna badge, format nilai
+│   ├── format.ts             # Label, warna badge, format nilai, ringkasan CPPT
+│   ├── orderSets.ts          # Definisi paket order klinis
 │   └── types.ts              # Tipe view model
 └── _components/              # Komponen UI Portal Dokter
 ```
