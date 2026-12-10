@@ -192,13 +192,13 @@ export function ReportPreview({
             ] as const
           ).map(([label, value]) => (
             <div key={label} className="flex gap-2">
-              <span className="w-40 shrink-0 text-[var(--color-muted)]">{label}</span>
+              <span className="w-36 shrink-0 text-[var(--color-muted)]">{label}</span>
               <span className="font-medium text-[var(--color-ink)]">: {value}</span>
             </div>
           ))}
           {order.clinical_notes && (
             <div className="flex gap-2 sm:col-span-2">
-              <span className="w-40 shrink-0 text-[var(--color-muted)]">Indikasi Klinis</span>
+              <span className="w-36 shrink-0 text-[var(--color-muted)]">Indikasi Klinis</span>
               <span className="text-[var(--color-ink)]">: {order.clinical_notes}</span>
             </div>
           )}
