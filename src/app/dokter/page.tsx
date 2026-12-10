@@ -22,6 +22,7 @@ import { PatientCard } from './_components/PatientCard';
 import { ReportPreview } from './_components/ReportPreview';
 import { ResultHistory } from './_components/ResultHistory';
 import { StatsStrip } from './_components/StatsStrip';
+import { TatWatchlist } from './_components/TatWatchlist';
 import {
   clearStoredDraft,
   readStoredDraft,
@@ -393,6 +394,8 @@ export default function DokterPortalPage() {
           )}
 
           {activeTab === 'history' && (
+            <div className="space-y-4">
+            <TatWatchlist orders={orders} onOpen={openOrder} />
             <ResultHistory
               orders={orders}
               expandedId={expandedId}
@@ -400,6 +403,7 @@ export default function DokterPortalPage() {
               onPrint={openPrint}
               actorName={identity.actorName}
             />
+            </div>
           )}
 
           {activeTab === 'print' && (
