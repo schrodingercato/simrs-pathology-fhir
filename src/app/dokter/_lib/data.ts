@@ -177,6 +177,39 @@ export async function loadDokterData(): Promise<DokterDataBundle> {
   };
 }
 
+export interface DokterAuditPayload {
+  actorName: string;
+  actorRole: string;
+  action: 'CRITICAL_VALUE_ACKNOWLEDGED' | 'PRINT_DIAGNOSTIC_REPORT';
+  resourceType: string;
+  resourceId: string;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Mencatat aksi dokter pengirim ke audit trail melalui endpoint bersama
+ * `POST /api/audit` (yang memanggil `recordAuditLog`). Gagal mencatat
+ * tidak boleh memblokir alur klinis, sehingga error hanya dikembalikan.
+ */
+export async function recordDokterAudit(
+  payload: DokterAuditPayload
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const response = await fetch('/api/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) return { ok: false, error: `HTTP ${response.status}` };
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal mencatat audit.',
+    };
+  }
+}
+
 export interface SubmitOrderPayload {
   patient_id: string;
   doctor_name: string;
