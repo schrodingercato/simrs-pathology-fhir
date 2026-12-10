@@ -8,7 +8,8 @@ import {
   PATHOLOGY_LABEL,
 } from '../_lib/format';
 import type { OrderRecord } from '../_lib/types';
-import { FlagBadge } from './Badges';
+import { formatDateTime } from '@/lib/utils';
+import { FlagBadge, StatusBadge } from './Badges';
 
 /**
  * Kartu identitas pasien aktif + ringkasan spesimen yang dibutuhkan
@@ -90,6 +91,33 @@ export function PatientCard({
             </span>
             <FlagBadge flag={lastResult.abnormal_flag} />
           </span>
+        </div>
+      )}
+
+      {patientOrders.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-semibold text-[var(--color-ink-2)]">
+            Riwayat pemeriksaan terakhir
+          </p>
+          <ul className="divide-y divide-[var(--color-rule)] rounded-[var(--radius-control)] border border-[var(--color-rule)]">
+            {patientOrders.slice(0, 3).map((o) => (
+              <li key={o.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                <span className="min-w-0">
+                  <span className="block text-xs text-[var(--color-ink)] truncate">
+                    {o.loinc_test?.test_name ?? o.loinc_code}
+                  </span>
+                  <span className="block text-[10px] text-[var(--color-muted)]">
+                    {formatDateTime(o.created_at)}
+                  </span>
+                </span>
+                {o.result ? (
+                  <FlagBadge flag={o.result.abnormal_flag} />
+                ) : (
+                  <StatusBadge status={o.status} />
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
