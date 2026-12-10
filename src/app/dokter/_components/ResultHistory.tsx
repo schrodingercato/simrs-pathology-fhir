@@ -25,6 +25,30 @@ import { SynopticTable } from './SynopticTable';
 import { TrendChart } from './TrendChart';
 
 type StatusFilter = 'all' | 'pending' | 'final' | 'critical';
+type SortKey = 'newest' | 'oldest' | 'priority' | 'critical';
+
+const PRIORITY_RANK = { stat: 0, urgent: 1, routine: 2 } as const;
+
+function sortOrders(list: OrderRecord[], key: SortKey): OrderRecord[] {
+  const byDate = (o: OrderRecord) => new Date(o.created_at).getTime();
+  const sorted = [...list];
+  switch (key) {
+    case 'oldest':
+      return sorted.sort((a, b) => byDate(a) - byDate(b));
+    case 'priority':
+      return sorted.sort(
+        (a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || byDate(b) - byDate(a)
+      );
+    case 'critical':
+      return sorted.sort(
+        (a, b) =>
+          Number(isCriticalFlag(b.result?.abnormal_flag)) -
+            Number(isCriticalFlag(a.result?.abnormal_flag)) || byDate(b) - byDate(a)
+      );
+    default:
+      return sorted.sort((a, b) => byDate(b) - byDate(a));
+  }
+}
 
 const TAT_TONE = {
   completed: 'accent',
@@ -60,10 +84,11 @@ export function ResultHistory({
   const [typeFilter, setTypeFilter] = useState<PathologyFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [mineOnly, setMineOnly] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey>('newest');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return orders.filter((o) => {
+    const matches = orders.filter((o) => {
       if (typeFilter !== 'all' && o.loinc_test?.pathology_type !== typeFilter) return false;
       if (mineOnly && o.doctor_name !== actorName) return false;
       if (statusFilter === 'pending' && ['final', 'amended', 'rejected'].includes(o.status))
@@ -81,7 +106,8 @@ export function ResultHistory({
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [orders, query, typeFilter, statusFilter, mineOnly, actorName]);
+    return sortOrders(matches, sortKey);
+  }, [orders, query, typeFilter, statusFilter, mineOnly, actorName, sortKey]);
 
   const criticalCount = orders.filter((o) => isCriticalFlag(o.result?.abnormal_flag)).length;
 
@@ -146,7 +172,7 @@ export function ResultHistory({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
-          <div className="relative md:col-span-5">
+          <div className="relative md:col-span-4">
             <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
             <input
               type="search"
@@ -165,7 +191,18 @@ export function ResultHistory({
             <option value="clinical">Patologi Klinik</option>
             <option value="anatomical">Patologi Anatomi</option>
           </select>
-          <label className="md:col-span-4 h-9 inline-flex items-center gap-2 text-xs text-[var(--color-ink-2)] cursor-pointer">
+          <select
+            value={sortKey}
+            onChange={(e) => setSortKey(e.target.value as SortKey)}
+            aria-label="Urutkan riwayat"
+            className="md:col-span-3 h-9 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-2 text-xs"
+          >
+            <option value="newest">Urutkan: Terbaru</option>
+            <option value="oldest">Urutkan: Terlama</option>
+            <option value="priority">Urutkan: Prioritas (STAT dulu)</option>
+            <option value="critical">Urutkan: Critical Value dulu</option>
+          </select>
+          <label className="md:col-span-2 h-9 inline-flex items-center gap-2 text-xs text-[var(--color-ink-2)] cursor-pointer">
             <input
               type="checkbox"
               checked={mineOnly}
