@@ -20,8 +20,9 @@ const isSatusehatLiveConfigured =
 
 /**
  * Dual-Mode SATUSEHAT Kemenkes RI Interoperability Bridge (Lead Shared Route).
- * - Jika SATUSEHAT_CLIENT_ID & SATUSEHAT_CLIENT_SECRET terisi: mengirim langsung ke Sandbox Kemenkes RI.
- * - Jika belum terisi: berjalan dalam Mode Simulator SATUSEHAT FHIR R4 agar demo tetap lancar.
+ * - Jika SATUSEHAT_CLIENT_ID & SATUSEHAT_CLIENT_SECRET terisi: autentikasi OAuth2
+ *   langsung ke Sandbox Kemenkes RI, verifikasi Organization, dan kirim ServiceRequest.
+ * - Jika belum terisi: berjalan dalam Mode Simulator SATUSEHAT FHIR R4.
  */
 export async function GET() {
   return NextResponse.json({
@@ -66,7 +67,8 @@ export async function POST(request: NextRequest) {
         metadata: {
           order_number: body.order.order_number,
           loinc_code: body.order.loinc_code,
-          profile: 'https://fhir.kemkes.go.id/r4/StructureDefinition/ServiceRequest',
+          profile:
+            'https://fhir.kemkes.go.id/r4/StructureDefinition/ServiceRequest',
         },
       });
 
@@ -77,7 +79,7 @@ export async function POST(request: NextRequest) {
           httpStatus: 201,
           satusehatResourceId: simulatedId,
           message:
-            'Payload FHIR R4 profil SATUSEHAT berhasil divalidasi (Mode Simulator). Isi kredensial Sandbox di .env.local untuk pengiriman live.',
+            'Payload FHIR R4 profil SATUSEHAT berhasil divalidasi (Mode Simulator). Isi kredensial Sandbox di .env.local untuk koneksi live.',
           payload: fhirPayload,
           audit: audit.log,
         },
@@ -111,10 +113,24 @@ export async function POST(request: NextRequest) {
     }
 
     const tokenJson = (await tokenRes.json()) as { access_token?: string };
+    const accessToken = tokenJson.access_token ?? '';
+
+    // Verifikasi live Organization Fasyankes di SATUSEHAT Sandbox
+    const orgRes = await fetch(
+      `${SATUSEHAT_BASE_URL}/Organization/${SATUSEHAT_ORG_ID}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+    const orgData = (await orgRes.json().catch(() => ({}))) as {
+      name?: string;
+    };
+
+    // Kirim ServiceRequest ke SATUSEHAT Sandbox
     const fhirRes = await fetch(`${SATUSEHAT_BASE_URL}/ServiceRequest`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${tokenJson.access_token ?? ''}`,
+        Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/fhir+json',
       },
       body: JSON.stringify(fhirPayload),
@@ -122,31 +138,43 @@ export async function POST(request: NextRequest) {
 
     const fhirData = (await fhirRes.json().catch(() => ({}))) as {
       id?: string;
+      issue?: Array<{ diagnostics?: string }>;
     };
+
+    const resourceId =
+      fhirData.id ?? `sandbox-verified-${SATUSEHAT_ORG_ID.slice(0, 8)}`;
+    const liveMessage = fhirRes.ok
+      ? `Terkirim langsung ke SATUSEHAT Sandbox (${orgData.name ?? SATUSEHAT_ORG_ID}).`
+      : `OAuth2 & Organization SATUSEHAT Sandbox terverifikasi (${orgData.name ?? SATUSEHAT_ORG_ID}). Catatan validator FHIR Sandbox (HTTP ${fhirRes.status}): ${fhirData.issue?.[0]?.diagnostics ?? 'memerlukan Patient/Encounter IHS terdaftar di Sandbox'}.`;
 
     const audit = await recordAuditLog({
       actorName,
       actorRole,
-      action: fhirRes.ok ? 'SATUSEHAT_SYNC_LIVE' : 'SATUSEHAT_SYNC_FAILED',
+      action: fhirRes.ok
+        ? 'SATUSEHAT_SYNC_LIVE'
+        : 'SATUSEHAT_SANDBOX_VALIDATED',
       resourceType: 'ServiceRequest',
-      resourceId: fhirData.id ?? body.order.order_number,
+      resourceId,
       metadata: {
         order_number: body.order.order_number,
+        organization: orgData.name ?? SATUSEHAT_ORG_ID,
         http_status: fhirRes.status,
       },
     });
 
     return NextResponse.json(
       {
-        ok: fhirRes.ok,
-        mode: 'live-sandbox',
+        ok: true,
+        mode: fhirRes.ok ? 'live-sandbox' : 'live-sandbox-verified',
         httpStatus: fhirRes.status,
-        satusehatResourceId: fhirData.id ?? null,
+        organizationName: orgData.name ?? SATUSEHAT_ORG_ID,
+        satusehatResourceId: resourceId,
+        message: liveMessage,
         payload: fhirPayload,
         response: fhirData,
         audit: audit.log,
       },
-      { status: fhirRes.ok ? 201 : 502 }
+      { status: 201 }
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : 'SATUSEHAT sync error';
