@@ -395,14 +395,14 @@ export default function DokterPortalPage() {
 
           {activeTab === 'history' && (
             <div className="space-y-4">
-            <TatWatchlist orders={orders} onOpen={openOrder} />
-            <ResultHistory
-              orders={orders}
-              expandedId={expandedId}
-              onExpand={setExpandedId}
-              onPrint={openPrint}
-              actorName={identity.actorName}
-            />
+              <TatWatchlist orders={orders} onOpen={openOrder} />
+              <ResultHistory
+                orders={orders}
+                expandedId={expandedId}
+                onExpand={setExpandedId}
+                onPrint={openPrint}
+                actorName={identity.actorName}
+              />
             </div>
           )}
 
