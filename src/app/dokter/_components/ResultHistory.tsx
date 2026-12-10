@@ -2,7 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
   ChevronDown,
+  ClipboardCopy,
   Clock,
   Download,
   FileText,
@@ -14,6 +16,7 @@ import {
 import { evaluateTatStatus } from '@/lib/clinical';
 import { cn, formatDateTime } from '@/lib/utils';
 import {
+  buildResultSummary,
   formatReferenceRange,
   isCriticalFlag,
   PATHOLOGY_LABEL,
@@ -88,6 +91,17 @@ export function ResultHistory({
   const [mineOnly, setMineOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [page, setPage] = useState(1);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const copySummary = async (order: OrderRecord) => {
+    try {
+      await navigator.clipboard.writeText(buildResultSummary(order));
+      setCopiedId(order.id);
+      window.setTimeout(() => setCopiedId(null), 1500);
+    } catch {
+      setCopiedId(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -455,7 +469,19 @@ export function ResultHistory({
                       </div>
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copySummary(order)}
+                        className="h-9 px-4 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] text-xs font-semibold text-[var(--color-ink-2)] inline-flex items-center gap-1.5 hover:bg-[var(--color-paper)] cursor-pointer"
+                      >
+                        {copiedId === order.id ? (
+                          <Check className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+                        ) : (
+                          <ClipboardCopy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedId === order.id ? 'Tersalin' : 'Salin ke CPPT'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => onPrint(order.id)}
