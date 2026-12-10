@@ -85,7 +85,7 @@ export function PatientCard({
         <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-paper)] px-3 py-2 text-xs">
           <span className="text-[var(--color-muted)]">Hasil terakhir</span>
           <span className="flex items-center gap-2 min-w-0">
-            <span className="font-mono font-semibold text-[var(--color-ink)] truncate">
+            <span className="font-mono font-semibold text-[var(--color-ink)] whitespace-nowrap">
               {lastResult.result_value}
             </span>
             <FlagBadge flag={lastResult.abnormal_flag} />

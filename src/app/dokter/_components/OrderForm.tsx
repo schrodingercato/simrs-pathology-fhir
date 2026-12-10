@@ -262,7 +262,7 @@ export function OrderForm({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-[var(--color-accent)]">
+                    <span className="font-mono text-[11px] font-semibold text-[var(--color-accent)] whitespace-nowrap shrink-0">
                       {test.code}
                     </span>
                     <span className="text-xs font-semibold text-[var(--color-ink)] truncate">
