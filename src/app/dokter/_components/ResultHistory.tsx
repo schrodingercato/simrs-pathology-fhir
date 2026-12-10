@@ -27,6 +27,8 @@ import { TrendChart } from './TrendChart';
 type StatusFilter = 'all' | 'pending' | 'final' | 'critical';
 type SortKey = 'newest' | 'oldest' | 'priority' | 'critical';
 
+const PAGE_SIZE = 8;
+
 const PRIORITY_RANK = { stat: 0, urgent: 1, routine: 2 } as const;
 
 function sortOrders(list: OrderRecord[], key: SortKey): OrderRecord[] {
@@ -85,6 +87,7 @@ export function ResultHistory({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [mineOnly, setMineOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('newest');
+  const [page, setPage] = useState(1);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -108,6 +111,10 @@ export function ResultHistory({
     });
     return sortOrders(matches, sortKey);
   }, [orders, query, typeFilter, statusFilter, mineOnly, actorName, sortKey]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const criticalCount = orders.filter((o) => isCriticalFlag(o.result?.abnormal_flag)).length;
 
@@ -247,7 +254,7 @@ export function ResultHistory({
         </p>
       ) : (
         <ul className="divide-y divide-[var(--color-rule)]">
-          {filtered.map((order) => {
+          {visible.map((order) => {
             const expanded = expandedId === order.id;
             const result = order.result;
             const critical = isCriticalFlag(result?.abnormal_flag);
@@ -469,6 +476,35 @@ export function ResultHistory({
             );
           })}
         </ul>
+      )}
+
+      {pageCount > 1 && (
+        <nav
+          aria-label="Halaman riwayat"
+          className="px-5 py-3 border-t border-[var(--color-rule)] flex items-center justify-between text-xs"
+        >
+          <span className="text-[var(--color-muted)]">
+            Halaman {currentPage} dari {pageCount}
+          </span>
+          <span className="inline-flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPage(Math.max(1, currentPage - 1))}
+              disabled={currentPage === 1}
+              className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] font-semibold cursor-pointer disabled:opacity-40"
+            >
+              ← Sebelumnya
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(Math.min(pageCount, currentPage + 1))}
+              disabled={currentPage === pageCount}
+              className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] font-semibold cursor-pointer disabled:opacity-40"
+            >
+              Berikutnya →
+            </button>
+          </span>
+        </nav>
       )}
     </div>
   );
