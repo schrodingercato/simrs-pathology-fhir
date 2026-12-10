@@ -128,3 +128,51 @@ export function synopticValue(key: string, value: unknown): string {
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
+
+/**
+ * Menyusun ringkasan hasil pemeriksaan dalam format teks singkat yang siap
+ * ditempel ke CPPT / rekam medis (bagian O pada catatan SOAP).
+ */
+export function buildResultSummary(order: {
+  order_number: string;
+  loinc_code: string;
+  created_at: string;
+  patient?: { full_name: string; mrn: string };
+  loinc_test?: LoincTest;
+  result: {
+    result_value: string;
+    abnormal_flag: AbnormalFlag;
+    synoptic_data: Record<string, unknown> | null;
+    pathologist_notes: string | null;
+    verified_by: string | null;
+  } | null;
+}): string {
+  const lines = [
+    `[Hasil Lab Patologi] ${order.order_number}`,
+    `Pasien: ${order.patient?.full_name ?? '-'} (${order.patient?.mrn ?? '-'})`,
+    `Pemeriksaan: ${order.loinc_test?.test_name ?? order.loinc_code} (LOINC ${order.loinc_code})`,
+  ];
+  if (!order.result) {
+    lines.push('Hasil: belum tersedia');
+    return lines.join('\n');
+  }
+  const flag = FLAG_META[order.result.abnormal_flag];
+  lines.push(
+    `Hasil: ${order.result.result_value} [${flag.short} - ${flag.label}]`,
+    `Nilai rujukan: ${formatReferenceRange(order.loinc_test)}`
+  );
+  if (order.result.synoptic_data) {
+    for (const [key, value] of Object.entries(order.result.synoptic_data)) {
+      lines.push(`- ${synopticLabel(key)}: ${synopticValue(key, value)}`);
+    }
+  }
+  if (order.result.pathologist_notes) {
+    lines.push(`Catatan patolog: ${order.result.pathologist_notes}`);
+  }
+  lines.push(
+    order.result.verified_by
+      ? `Diverifikasi: ${order.result.verified_by}`
+      : 'Status: hasil sementara (belum diverifikasi)'
+  );
+  return lines.join('\n');
+}
