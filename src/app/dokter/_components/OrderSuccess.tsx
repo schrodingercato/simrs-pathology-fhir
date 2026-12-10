@@ -5,6 +5,7 @@ import { Check, CheckCircle2, Copy, X } from 'lucide-react';
 import { formatDateTime } from '@/lib/utils';
 import { PRIORITY_META } from '../_lib/format';
 import type { CreatedOrderInfo } from '../_lib/types';
+import { SpecimenLabel } from './SpecimenLabel';
 
 /**
  * Notifikasi sukses setelah order CPOE terkirim: menampilkan nomor order
@@ -102,6 +103,8 @@ export function OrderSuccess({
           </div>
         ))}
       </dl>
+
+      <SpecimenLabel orders={[info]} />
 
       <div className="flex justify-end">
         <button

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import type { CreatedOrderInfo } from '../_lib/types';
+import { SpecimenLabel } from './SpecimenLabel';
 
 /** Ringkasan hasil pengiriman paket order (beberapa order sekaligus). */
 export function BatchOrderSuccess({
@@ -68,6 +69,8 @@ export function BatchOrderSuccess({
           Gagal dikirim: {failed.join('; ')}
         </p>
       )}
+
+      <SpecimenLabel orders={created} />
 
       <div className="flex justify-end">
         <button
