@@ -5,8 +5,8 @@ import { formatDateTime } from '@/lib/utils';
 import { isCriticalFlag } from '../_lib/format';
 import type { OrderRecord } from '../_lib/types';
 
-const WIDTH = 520;
-const HEIGHT = 190;
+const WIDTH = 360;
+const HEIGHT = 170;
 const PAD = { top: 16, right: 16, bottom: 28, left: 44 };
 
 /**
@@ -54,8 +54,11 @@ export function TrendChart({
     max += 1;
   }
   const span = max - min;
+  const nonNegative = min >= 0;
   min -= span * 0.08;
   max += span * 0.08;
+  // Nilai laboratorium tidak pernah negatif: jangan tampilkan sumbu < 0.
+  if (nonNegative) min = Math.max(0, min);
 
   const innerW = WIDTH - PAD.left - PAD.right;
   const innerH = HEIGHT - PAD.top - PAD.bottom;
@@ -92,7 +95,7 @@ export function TrendChart({
               x={PAD.left - 6}
               y={y(t) + 3}
               textAnchor="end"
-              fontSize={9}
+              fontSize={10}
               fill="#64748b"
             >
               {Number(t.toFixed(2))}
@@ -127,7 +130,7 @@ export function TrendChart({
                 x={WIDTH - PAD.right}
                 y={y(c) - 3}
                 textAnchor="end"
-                fontSize={8}
+                fontSize={9}
                 fill="#dc2626"
               >
                 kritis {c}
@@ -154,7 +157,7 @@ export function TrendChart({
               x={x(i)}
               y={HEIGHT - 10}
               textAnchor="middle"
-              fontSize={8}
+              fontSize={9}
               fill="#64748b"
             >
               {new Date(p.at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}
