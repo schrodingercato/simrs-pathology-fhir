@@ -56,6 +56,8 @@ function toCreatedInfo(
     priority: order.priority,
     source: source ?? 'mock-fallback',
     createdAt: order.created_at ?? new Date().toISOString(),
+    specimenName: test.specimen_name,
+    snomedCode: test.snomed_specimen_code,
   };
 }
 

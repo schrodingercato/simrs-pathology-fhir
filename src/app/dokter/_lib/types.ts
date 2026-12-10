@@ -38,6 +38,9 @@ export interface CreatedOrderInfo {
   priority: OrderPriority;
   source: DataSource;
   createdAt: string;
+  /** Nama spesimen & kode SNOMED CT untuk label tabung. */
+  specimenName?: string;
+  snomedCode?: string;
 }
 
 /** Draf form CPOE sebelum dikirim ke `POST /api/orders`. */
