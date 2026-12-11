@@ -31,6 +31,18 @@ import { TrendChart } from './TrendChart';
 
 type StatusFilter = 'all' | 'pending' | 'final' | 'critical';
 type SortKey = 'newest' | 'oldest' | 'priority' | 'critical';
+type RangeFilter = 'all' | 'today' | '7d' | '30d';
+
+const RANGE_DAYS: Record<Exclude<RangeFilter, 'all'>, number> = { today: 0, '7d': 7, '30d': 30 };
+
+/** Batas awal (ms) rentang tanggal; 'today' dihitung dari pukul 00:00 lokal. */
+function rangeStart(range: RangeFilter, nowMs: number): number | null {
+  if (range === 'all') return null;
+  const start = new Date(nowMs);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - RANGE_DAYS[range]);
+  return start.getTime();
+}
 
 const PAGE_SIZE = 8;
 
@@ -92,6 +104,8 @@ export function ResultHistory({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [mineOnly, setMineOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('newest');
+  const [rangeFilter, setRangeFilter] = useState<RangeFilter>('all');
+  const [rangeSince, setRangeSince] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -108,6 +122,7 @@ export function ResultHistory({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matches = orders.filter((o) => {
+      if (rangeSince !== null && new Date(o.created_at).getTime() < rangeSince) return false;
       if (typeFilter !== 'all' && o.loinc_test?.pathology_type !== typeFilter) return false;
       if (mineOnly && o.doctor_name !== actorName) return false;
       if (statusFilter === 'pending' && ['final', 'amended', 'rejected'].includes(o.status))
@@ -126,7 +141,7 @@ export function ResultHistory({
         .some((v) => String(v).toLowerCase().includes(q));
     });
     return sortOrders(matches, sortKey);
-  }, [orders, query, typeFilter, statusFilter, mineOnly, actorName, sortKey]);
+  }, [orders, query, typeFilter, statusFilter, mineOnly, actorName, sortKey, rangeSince]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -200,7 +215,7 @@ export function ResultHistory({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
-          <div className="relative md:col-span-4">
+          <div className="relative md:col-span-3">
             <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
             <input
               type="search"
@@ -213,11 +228,27 @@ export function ResultHistory({
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as PathologyFilter)}
-            className="md:col-span-3 h-9 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-2 text-xs"
+            className="md:col-span-2 h-9 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-2 text-xs"
           >
             <option value="all">Semua jenis patologi</option>
             <option value="clinical">Patologi Klinik</option>
             <option value="anatomical">Patologi Anatomi</option>
+          </select>
+          <select
+            value={rangeFilter}
+            onChange={(e) => {
+              const next = e.target.value as RangeFilter;
+              setRangeFilter(next);
+              setRangeSince(rangeStart(next, Date.now()));
+              setPage(1);
+            }}
+            aria-label="Rentang tanggal order"
+            className="md:col-span-2 h-9 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-2 text-xs"
+          >
+            <option value="all">Semua tanggal</option>
+            <option value="today">Hari ini</option>
+            <option value="7d">7 hari terakhir</option>
+            <option value="30d">30 hari terakhir</option>
           </select>
           <select
             value={sortKey}
