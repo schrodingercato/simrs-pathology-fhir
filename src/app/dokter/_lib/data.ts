@@ -180,7 +180,7 @@ export async function loadDokterData(): Promise<DokterDataBundle> {
 export interface DokterAuditPayload {
   actorName: string;
   actorRole: string;
-  action: 'CRITICAL_VALUE_ACKNOWLEDGED' | 'PRINT_DIAGNOSTIC_REPORT';
+  action: 'CRITICAL_VALUE_ACKNOWLEDGED' | 'PRINT_DIAGNOSTIC_REPORT' | 'RESULT_REVIEWED';
   resourceType: string;
   resourceId: string;
   metadata?: Record<string, unknown>;
