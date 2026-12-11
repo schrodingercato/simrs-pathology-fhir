@@ -21,8 +21,10 @@ import {
   isCriticalFlag,
   PATHOLOGY_LABEL,
 } from '../_lib/format';
+import { computeDeltaCheck, formatDeltaPercent } from '../_lib/delta';
 import type { OrderRecord, PathologyFilter } from '../_lib/types';
 import { FlagBadge, PriorityBadge, StatusBadge, ToneBadge } from './Badges';
+import { DeltaBadge, DeltaCheckPanel } from './DeltaCheck';
 import { OrderTimeline } from './OrderTimeline';
 import { SynopticTable } from './SynopticTable';
 import { TrendChart } from './TrendChart';
@@ -144,6 +146,7 @@ export function ResultHistory({
       'status',
       'hasil',
       'flag',
+      'delta',
       'dokter_pengirim',
     ];
     const rows = filtered.map((o) => [
@@ -157,6 +160,10 @@ export function ResultHistory({
       o.status,
       o.result?.result_value,
       o.result?.abnormal_flag,
+      (() => {
+        const d = computeDeltaCheck(o, orders);
+        return d ? formatDeltaPercent(d) : '';
+      })(),
       o.doctor_name,
     ]);
     const csv = [header, ...rows].map((r) => r.map(toCsvCell).join(',')).join('\n');
@@ -274,6 +281,7 @@ export function ResultHistory({
             const critical = isCriticalFlag(result?.abnormal_flag);
             const anatomical = order.loinc_test?.pathology_type === 'anatomical';
             const tat = evaluateTatStatus(order.created_at, order.priority, order.status);
+            const delta = computeDeltaCheck(order, orders);
             const relatedOrders = orders.filter(
               (o) => o.patient_id === order.patient_id && o.loinc_code === order.loinc_code
             );
@@ -335,7 +343,10 @@ export function ResultHistory({
                   <span className="text-right shrink-0 space-y-1">
                     {result ? (
                       <>
-                        <FlagBadge flag={result.abnormal_flag} />
+                        <span className="flex justify-end gap-1">
+                          {delta && <DeltaBadge delta={delta} />}
+                          <FlagBadge flag={result.abnormal_flag} />
+                        </span>
                         <span
                           className={cn(
                             'block text-xs font-mono font-semibold tabular-nums max-w-40 truncate',
@@ -442,6 +453,9 @@ export function ResultHistory({
                               </div>
                             ) : (
                               <TrendChart orders={relatedOrders} test={order.loinc_test} />
+                            )}
+                            {delta && (
+                              <DeltaCheckPanel delta={delta} unit={order.loinc_test?.unit} />
                             )}
                             {result.pathologist_notes && (
                               <div className="rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-paper)] px-3 py-2 text-xs">
