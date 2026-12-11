@@ -6,6 +6,7 @@ import {
   Microscope,
   Search,
   Send,
+  Star,
   TestTube2,
   Zap,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   PRIORITY_META,
 } from '../_lib/format';
 import type { OrderDraft, OrderRecord, PathologyFilter } from '../_lib/types';
+import { useFavoriteTests } from '../_hooks/useFavoriteTests';
 
 const INPUT_CLASS =
   'w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]';
@@ -67,6 +69,15 @@ export function OrderForm({
   const [testQuery, setTestQuery] = useState('');
   const [pathologyFilter, setPathologyFilter] = useState<PathologyFilter>('all');
   const [touched, setTouched] = useState(false);
+  const { favorites, toggleFavorite } = useFavoriteTests();
+
+  const favoriteTests = useMemo(
+    () =>
+      favorites
+        .map((code) => catalog.find((t) => t.code === code))
+        .filter((t): t is LoincTest => Boolean(t)),
+    [favorites, catalog]
+  );
 
   const update = (patch: Partial<OrderDraft>) => onDraftChange({ ...draft, ...patch });
 
@@ -210,6 +221,31 @@ export function OrderForm({
           </div>
         </div>
 
+        {favoriteTests.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-[var(--color-muted)] inline-flex items-center gap-1">
+              <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+              Favorit:
+            </span>
+            {favoriteTests.map((test) => (
+              <button
+                key={test.code}
+                type="button"
+                onClick={() => update({ test })}
+                title={test.test_name}
+                className={cn(
+                  'max-w-52 truncate px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors',
+                  draft.test?.code === test.code
+                    ? 'bg-[var(--color-accent)] text-white border-[var(--color-accent)]'
+                    : 'bg-white text-[var(--color-ink-2)] border-[var(--color-rule)] hover:border-[var(--color-rule-strong)]'
+                )}
+              >
+                {test.test_name}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="relative">
           <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
           <input
@@ -234,61 +270,82 @@ export function OrderForm({
           {filteredCatalog.map((test) => {
             const selected = draft.test?.code === test.code;
             const anatomical = test.pathology_type === 'anatomical';
+            const favorite = favorites.includes(test.code);
             return (
-              <button
-                key={test.code}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => update({ test })}
-                className={cn(
-                  'w-full text-left px-3 py-2.5 flex items-start gap-3 transition-colors cursor-pointer',
-                  selected
-                    ? 'bg-[var(--color-accent-soft)]'
-                    : 'hover:bg-[var(--color-paper)]'
-                )}
-              >
-                <span
+              <div key={test.code} className="relative">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => update({ test })}
                   className={cn(
-                    'mt-0.5 h-7 w-7 rounded-md flex items-center justify-center shrink-0',
-                    anatomical ? 'bg-violet-50 text-violet-700' : 'bg-sky-50 text-sky-700'
+                    'w-full text-left pl-3 pr-10 py-2.5 flex items-start gap-3 transition-colors cursor-pointer',
+                    selected
+                      ? 'bg-[var(--color-accent-soft)]'
+                      : 'hover:bg-[var(--color-paper)]'
                   )}
                 >
-                  {anatomical ? (
-                    <Microscope className="h-3.5 w-3.5" />
-                  ) : (
-                    <TestTube2 className="h-3.5 w-3.5" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-[var(--color-accent)] whitespace-nowrap shrink-0">
-                      {test.code}
-                    </span>
-                    <span className="text-xs font-semibold text-[var(--color-ink)] truncate">
-                      {test.test_name}
-                    </span>
+                  <span
+                    className={cn(
+                      'mt-0.5 h-7 w-7 rounded-md flex items-center justify-center shrink-0',
+                      anatomical ? 'bg-violet-50 text-violet-700' : 'bg-sky-50 text-sky-700'
+                    )}
+                  >
+                    {anatomical ? (
+                      <Microscope className="h-3.5 w-3.5" />
+                    ) : (
+                      <TestTube2 className="h-3.5 w-3.5" />
+                    )}
                   </span>
-                  <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--color-muted)]">
-                    <span>Spesimen: {test.specimen_name}</span>
-                    <span>
-                      SNOMED CT:{' '}
-                      <span className="font-mono text-[var(--color-ink-2)]">
-                        {test.snomed_specimen_code}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[var(--color-accent)] whitespace-nowrap shrink-0">
+                        {test.code}
+                      </span>
+                      <span className="text-xs font-semibold text-[var(--color-ink)] truncate">
+                        {test.test_name}
                       </span>
                     </span>
-                    <span>Rujukan: {formatReferenceRange(test)}</span>
+                    <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--color-muted)]">
+                      <span>Spesimen: {test.specimen_name}</span>
+                      <span>
+                        SNOMED CT:{' '}
+                        <span className="font-mono text-[var(--color-ink-2)]">
+                          {test.snomed_specimen_code}
+                        </span>
+                      </span>
+                      <span>Rujukan: {formatReferenceRange(test)}</span>
+                    </span>
                   </span>
-                </span>
-                <span
-                  className={cn(
-                    'mt-1 h-4 w-4 rounded-full border-2 shrink-0',
-                    selected
-                      ? 'border-[var(--color-accent)] bg-[var(--color-accent)] ring-2 ring-white ring-inset'
-                      : 'border-[var(--color-rule-strong)]'
-                  )}
-                />
-              </button>
+                  <span
+                    className={cn(
+                      'mt-1 h-4 w-4 rounded-full border-2 shrink-0',
+                      selected
+                        ? 'border-[var(--color-accent)] bg-[var(--color-accent)] ring-2 ring-white ring-inset'
+                        : 'border-[var(--color-rule-strong)]'
+                    )}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(test.code)}
+                  aria-pressed={favorite}
+                  aria-label={
+                    favorite
+                      ? `Hapus ${test.test_name} dari favorit`
+                      : `Jadikan ${test.test_name} favorit`
+                  }
+                  title={favorite ? 'Hapus dari favorit' : 'Jadikan favorit'}
+                  className="absolute right-2 top-2 h-7 w-7 rounded-md inline-flex items-center justify-center cursor-pointer hover:bg-[var(--color-paper)]"
+                >
+                  <Star
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      favorite ? 'fill-amber-400 text-amber-500' : 'text-[var(--color-muted)]'
+                    )}
+                  />
+                </button>
+              </div>
             );
           })}
         </div>
