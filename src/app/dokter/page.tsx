@@ -402,6 +402,7 @@ export default function DokterPortalPage() {
                 onExpand={setExpandedId}
                 onPrint={openPrint}
                 actorName={identity.actorName}
+                actorRole={currentRole}
               />
             </div>
           )}

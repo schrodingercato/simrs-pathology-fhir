@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  CheckCheck,
   ChevronDown,
   ClipboardCopy,
   Clock,
@@ -21,6 +22,8 @@ import {
   isCriticalFlag,
   PATHOLOGY_LABEL,
 } from '../_lib/format';
+import { recordDokterAudit } from '../_lib/data';
+import { useReviewedResults } from '../_hooks/useReviewedResults';
 import { computeDeltaCheck, formatDeltaPercent } from '../_lib/delta';
 import type { OrderRecord, PathologyFilter } from '../_lib/types';
 import { FlagBadge, PriorityBadge, StatusBadge, ToneBadge } from './Badges';
@@ -29,7 +32,7 @@ import { OrderTimeline } from './OrderTimeline';
 import { SynopticTable } from './SynopticTable';
 import { TrendChart } from './TrendChart';
 
-type StatusFilter = 'all' | 'pending' | 'final' | 'critical';
+type StatusFilter = 'all' | 'unreviewed' | 'pending' | 'final' | 'critical';
 type SortKey = 'newest' | 'oldest' | 'priority' | 'critical';
 type RangeFilter = 'all' | 'today' | '7d' | '30d';
 
@@ -92,12 +95,14 @@ export function ResultHistory({
   onExpand,
   onPrint,
   actorName,
+  actorRole,
 }: {
   orders: OrderRecord[];
   expandedId: string | null;
   onExpand: (id: string | null) => void;
   onPrint: (orderId: string) => void;
   actorName: string;
+  actorRole: string;
 }) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<PathologyFilter>('all');
@@ -108,6 +113,28 @@ export function ResultHistory({
   const [rangeSince, setRangeSince] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { reviewedAt, isUnreviewed, markReviewed } = useReviewedResults(actorName);
+
+  const handleMarkReviewed = (targets: OrderRecord[]) => {
+    const pending = targets.filter(isUnreviewed);
+    if (pending.length === 0) return;
+    markReviewed(pending);
+    for (const order of pending) {
+      void recordDokterAudit({
+        actorName,
+        actorRole,
+        action: 'RESULT_REVIEWED',
+        resourceType: 'DiagnosticReport',
+        resourceId: order.result?.fhir_diagnostic_report_id ?? order.id,
+        metadata: {
+          order_number: order.order_number,
+          loinc_code: order.loinc_code,
+          result_version: order.result?.version,
+          abnormal_flag: order.result?.abnormal_flag,
+        },
+      });
+    }
+  };
 
   const copySummary = async (order: OrderRecord) => {
     try {
@@ -125,6 +152,7 @@ export function ResultHistory({
       if (rangeSince !== null && new Date(o.created_at).getTime() < rangeSince) return false;
       if (typeFilter !== 'all' && o.loinc_test?.pathology_type !== typeFilter) return false;
       if (mineOnly && o.doctor_name !== actorName) return false;
+      if (statusFilter === 'unreviewed' && !isUnreviewed(o)) return false;
       if (statusFilter === 'pending' && ['final', 'amended', 'rejected'].includes(o.status))
         return false;
       if (statusFilter === 'final' && !['final', 'amended'].includes(o.status)) return false;
@@ -141,13 +169,15 @@ export function ResultHistory({
         .some((v) => String(v).toLowerCase().includes(q));
     });
     return sortOrders(matches, sortKey);
-  }, [orders, query, typeFilter, statusFilter, mineOnly, actorName, sortKey, rangeSince]);
+  }, [orders, query, typeFilter, statusFilter, mineOnly, actorName, sortKey, rangeSince, isUnreviewed]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const criticalCount = orders.filter((o) => isCriticalFlag(o.result?.abnormal_flag)).length;
+  const unreviewedCount = orders.filter(isUnreviewed).length;
+  const filteredUnreviewed = filtered.filter(isUnreviewed);
 
   const exportCsv = () => {
     const header = [
@@ -203,15 +233,26 @@ export function ResultHistory({
               {filtered.length} dari {orders.length} order ditampilkan
             </p>
           </div>
-          <button
-            type="button"
-            onClick={exportCsv}
-            disabled={filtered.length === 0}
-            className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] text-xs font-semibold text-[var(--color-ink-2)] inline-flex items-center gap-1.5 hover:bg-[var(--color-paper)] cursor-pointer disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Ekspor CSV
-          </button>
+          <span className="inline-flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleMarkReviewed(filteredUnreviewed)}
+              disabled={filteredUnreviewed.length === 0}
+              className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] text-xs font-semibold text-[var(--color-ink-2)] inline-flex items-center gap-1.5 hover:bg-[var(--color-paper)] cursor-pointer disabled:opacity-50"
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              Tandai semua ditinjau ({filteredUnreviewed.length})
+            </button>
+            <button
+              type="button"
+              onClick={exportCsv}
+              disabled={filtered.length === 0}
+              className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] text-xs font-semibold text-[var(--color-ink-2)] inline-flex items-center gap-1.5 hover:bg-[var(--color-paper)] cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Ekspor CSV
+            </button>
+          </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
@@ -276,6 +317,7 @@ export function ResultHistory({
           {(
             [
               ['all', 'Semua'],
+              ['unreviewed', `Belum ditinjau (${unreviewedCount})`],
               ['pending', 'Dalam Proses'],
               ['final', 'Final'],
               ['critical', `Critical Value (${criticalCount})`],
@@ -353,6 +395,12 @@ export function ResultHistory({
                         {order.patient?.mrn}
                       </span>
                       {order.isLocal && <ToneBadge tone="info">Baru (sesi ini)</ToneBadge>}
+                      {isUnreviewed(order) && (
+                        <ToneBadge tone="accent">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
+                          Hasil baru
+                        </ToneBadge>
+                      )}
                     </span>
                     <span className="block text-xs text-[var(--color-ink-2)] truncate mt-0.5">
                       <span className="font-mono text-[var(--color-accent)]">{order.loinc_code}</span>{' '}
@@ -514,7 +562,23 @@ export function ResultHistory({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap justify-end gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {result &&
+                        (reviewedAt(order) ? (
+                          <span className="mr-auto text-[11px] text-[var(--color-muted)] inline-flex items-center gap-1">
+                            <CheckCheck className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+                            Ditinjau {formatDateTime(reviewedAt(order))}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkReviewed([order])}
+                            className="mr-auto h-9 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
+                          >
+                            <CheckCheck className="h-3.5 w-3.5" />
+                            Tandai sudah ditinjau
+                          </button>
+                        ))}
                       <button
                         type="button"
                         onClick={() => copySummary(order)}
