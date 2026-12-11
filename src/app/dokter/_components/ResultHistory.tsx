@@ -138,7 +138,11 @@ export function ResultHistory({
 
   const copySummary = async (order: OrderRecord) => {
     try {
-      await navigator.clipboard.writeText(buildResultSummary(order));
+      const delta = computeDeltaCheck(order, orders);
+      const deltaLine = delta
+        ? `\nDelta check: ${delta.previousValue} → ${delta.currentValue} (${formatDeltaPercent(delta)}) vs ${delta.previousOrderNumber}${delta.significant ? ' — melebihi ambang, konfirmasi klinis' : ''}`
+        : '';
+      await navigator.clipboard.writeText(buildResultSummary(order) + deltaLine);
       setCopiedId(order.id);
       window.setTimeout(() => setCopiedId(null), 1500);
     } catch {
