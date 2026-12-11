@@ -25,6 +25,8 @@ mencetak laporan diagnostik resmi.
 - **Label barcode tabung spesimen** (komponen `SpecimenBarcode`) yang bisa dicetak terpisah
   setelah order terkirim.
 - Kartu pasien menampilkan 3 riwayat pemeriksaan terakhir.
+- **Pemeriksaan favorit**: tandai bintang pada katalog LOINC, lalu pilih cepat
+  lewat chip "Favorit" (maks. 8, disimpan di `localStorage`).
 
 ### 2. Riwayat Hasil
 - Data order dari `GET /api/orders`, digabung dengan `lab_results` dan `specimens`.
@@ -35,8 +37,17 @@ mencetak laporan diagnostik resmi.
 - Grafik tren hasil numerik PK (SVG) dengan pita rujukan dan garis batas kritis.
 - Pelacak status order (Order → Spesimen → Analitik → Sementara → Final) dan
   indikator TAT/SLA.
-- Filter pencarian, jenis patologi, status, "hanya order saya", pengurutan,
-  paginasi, dan ekspor CSV.
+- Filter pencarian, jenis patologi, rentang tanggal (hari ini / 7 / 30 hari),
+  status, "hanya order saya", pengurutan, paginasi, dan ekspor CSV.
+- **Delta check**: hasil numerik PK dibandingkan dengan hasil sebelumnya pada
+  pasien & LOINC yang sama. Perubahan di atas ambang (mis. Hemoglobin 20%,
+  Kalium 20%, Kreatinin 50%, default 25%) ditandai kuning sebagai peringatan
+  perburukan klinis atau kemungkinan kesalahan pra-analitik. Nilai delta ikut
+  masuk ekspor CSV dan ringkasan CPPT.
+- **Status tinjauan hasil**: badge "Hasil baru" untuk hasil yang belum dibaca,
+  filter "Belum ditinjau", tombol "Tandai sudah ditinjau" / "Tandai semua",
+  dicatat di audit trail sebagai `RESULT_REVIEWED`. Hasil yang direvisi
+  (versi baru) otomatis kembali menjadi belum ditinjau.
 - **Pantauan TAT**: order yang mendekati / melewati SLA ditampilkan di atas riwayat.
 - Tombol **Salin ke CPPT** untuk menempel ringkasan hasil ke rekam medis (SOAP).
 
@@ -54,9 +65,12 @@ src/app/dokter/
 ├── page.tsx                  # Halaman utama (3 tab)
 ├── _hooks/
 │   ├── useDokterData.ts      # Hook pemuatan data + refresh
-│   └── useDraftAutosave.ts   # Autosave draf order
+│   ├── useDraftAutosave.ts   # Autosave draf order
+│   ├── useFavoriteTests.ts   # Pemeriksaan favorit dokter
+│   └── useReviewedResults.ts # Status hasil sudah ditinjau
 ├── _lib/
 │   ├── data.ts               # Akses Supabase / API + fallback mock
+│   ├── delta.ts              # Delta check hasil lab
 │   ├── fhir.ts               # Builder FHIR ServiceRequest
 │   ├── format.ts             # Label, warna badge, format nilai, ringkasan CPPT
 │   ├── orderSets.ts          # Definisi paket order klinis
