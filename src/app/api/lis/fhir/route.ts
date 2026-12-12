@@ -1,250 +1,229 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { recordAuditLog } from '@/lib/audit';
-import { MOCK_LAB_ORDERS } from '@/lib/mock-data';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import type {
-  AbnormalFlag,
-  FHIRDiagnosticReport,
-  FHIRServiceRequest,
-  LabOrder,
-} from '@/types/simrs';
+﻿import { NextRequest, NextResponse } from 'next/server';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { MOCK_LOINC_CATALOG } from '@/lib/mock-data';
+import type { FHIRServiceRequest, LabOrder } from '@/types/simrs';
+import { authorizeLis } from '../auth';
+import { processResult, resultVersion } from '../results';
+import { loincCodes, mapObservation, readReferences, rejectModifiers } from './observation';
+import {
+  asObject, asText, catalogUcum, evaluateAbnormalFlag, findOrder, interpretationCodes,
+  LisError, lisErrorResponse, listOrders, LOINC, readBody, serviceRequestId,
+  validateQuantity, type OrderWithSpecimens,
+} from '../shared';
 
-/**
- * SANDBOX ANGGOTA 4: HL7 FHIR R4 INTEROPERABILITY BRIDGE (src/app/api/lis/fhir/route.ts)
- * ----------------------------------------------------------------------------
- * GET : Mengonversi lab_orders menjadi payload standar HL7 FHIR R4 ServiceRequest.
- * POST: Menerima HL7 FHIR R4 DiagnosticReport dari LIS dan menyimpannya ke lab_results.
- */
+const statusMap: Record<LabOrder['status'], FHIRServiceRequest['status']> = {
+  ordered: 'active',
+  specimen_collected: 'active',
+  in_progress: 'active',
+  preliminary: 'active',
+  final: 'completed',
+  amended: 'completed',
+  rejected: 'revoked',
+};
 
-function toFhirServiceRequest(order: LabOrder): FHIRServiceRequest {
-  const statusMap: Record<LabOrder['status'], FHIRServiceRequest['status']> = {
-    ordered: 'active',
-    specimen_collected: 'active',
-    in_progress: 'active',
-    preliminary: 'active',
-    final: 'completed',
-    amended: 'completed',
-    rejected: 'revoked',
+const SNOMED = 'http://snomed.info/sct';
+
+function toFhirServiceRequest(order: OrderWithSpecimens) {
+  const subject = {
+    reference: `Patient/${order.patient_id}`,
+    display: order.patient ? `${order.patient.full_name} (${order.patient.mrn})` : undefined,
+  };
+  const test = order.loinc_test;
+  const specimenType = test && {
+    coding: [{ system: SNOMED, code: test.snomed_specimen_code, display: test.specimen_name }],
+  };
+  const specimens = order.specimens.map((specimen) => ({
+    resourceType: 'Specimen',
+    id: specimen.id,
+    identifier: [{ system: 'urn:simrs:pathology:specimen-barcode', value: specimen.barcode }],
+    status: specimen.status === 'acceptable' ? 'available' : 'unsatisfactory',
+    type: {
+      coding: [{
+        system: SNOMED,
+        code: specimen.snomed_code,
+        display: specimen.snomed_code === test?.snomed_specimen_code ? test.specimen_name : undefined,
+      }],
+    },
+    subject,
+    receivedTime: specimen.received_at ?? undefined,
+    collection: specimen.collected_at ? { collectedDateTime: specimen.collected_at } : undefined,
+  }));
+
+  const planned = !specimens.length && specimenType ? [{
+    resourceType: 'Specimen', id: 'requested-specimen', type: specimenType, subject,
+  }] : [];
+  const contained = specimens.length ? specimens : planned;
+  const resource: Omit<FHIRServiceRequest, 'requester'> = {
+    resourceType: 'ServiceRequest',
+    id: serviceRequestId(order),
+    identifier: [{ system: 'urn:simrs:pathology:order-number', value: order.order_number }],
+    status: statusMap[order.status],
+    intent: 'order',
+    category: [{
+      coding: [{
+        system: 'http://terminology.hl7.org/CodeSystem/v2-0074',
+        code: test?.pathology_type === 'anatomical' ? 'PAT' : 'LAB',
+        display: test?.pathology_type === 'anatomical' ? 'Pathology' : 'Laboratory',
+      }],
+    }],
+    priority: order.priority,
+    code: {
+      coding: [{ system: LOINC, code: order.loinc_code, display: test?.test_name ?? order.loinc_code }],
+      text: test?.test_name,
+    },
+    subject,
+    authoredOn: order.created_at,
+    specimen: contained.length ? contained.map((item) => ({ reference: `#${item.id}` })) : undefined,
+    note: order.clinical_notes ? [{ text: order.clinical_notes }] : undefined,
   };
 
   return {
-    resourceType: 'ServiceRequest',
-    id: order.fhir_service_request_id ?? `sr-${order.id}`,
-    identifier: [
-      {
-        system: 'urn:simrs:pathology:order-number',
-        value: order.order_number,
-      },
-    ],
-    status: statusMap[order.status] ?? 'active',
-    intent: 'order',
-    category: [
-      {
-        coding: [
-          {
-            system: 'http://snomed.info/sct',
-            code:
-              order.loinc_test?.pathology_type === 'anatomical'
-                ? '394595002'
-                : '394596001',
-            display:
-              order.loinc_test?.pathology_type === 'anatomical'
-                ? 'Anatomic pathology'
-                : 'Clinical pathology',
-          },
-        ],
-      },
-    ],
-    priority: order.priority,
-    code: {
-      coding: [
-        {
-          system: 'http://loinc.org',
-          code: order.loinc_code,
-          display: order.loinc_test?.test_name ?? order.loinc_code,
-        },
-      ],
-      text: order.loinc_test?.test_name,
-    },
-    subject: {
-      reference: `Patient/${order.patient_id}`,
-      display: order.patient
-        ? `${order.patient.full_name} (${order.patient.mrn})`
-        : undefined,
-    },
-    authoredOn: order.created_at,
-    requester: {
-      reference: 'Practitioner/dpjp',
-      display: order.doctor_name,
-    },
-    note: order.clinical_notes ? [{ text: order.clinical_notes }] : undefined,
+    ...resource,
+    requester: { display: order.doctor_name },
+    contained: contained.length ? contained : undefined,
   };
 }
 
 export async function GET(request: NextRequest) {
-  const orderId = request.nextUrl.searchParams.get('order_id');
-
-  if (!isSupabaseConfigured) {
-    const targets = orderId
-      ? MOCK_LAB_ORDERS.filter((o) => o.id === orderId)
-      : MOCK_LAB_ORDERS;
+  try {
+    const { db } = await authorizeLis(request);
+    const orderId = request.nextUrl.searchParams.get('order_id');
+    const order = orderId ? await findOrder(db, orderId) : undefined;
+    const orders = orderId ? (order ? [order] : []) : await listOrders(db);
+    const timestamp = new Date().toISOString();
+    const source = isSupabaseConfigured ? 'supabase' : 'mock-fallback';
+    const entry = orders.map((item) => ({
+      fullUrl: `urn:uuid:${item.id}`,
+      resource: toFhirServiceRequest(item),
+      search: { mode: 'match' },
+    }));
 
     return NextResponse.json({
       resourceType: 'Bundle',
+      id: crypto.randomUUID(),
+      meta: { source: `urn:simrs:pathology:${source}`, lastUpdated: timestamp },
       type: 'searchset',
-      source: 'mock-fallback',
-      total: targets.length,
-      entry: targets.map((order) => ({
-        resource: toFhirServiceRequest(order),
-      })),
-    });
+      timestamp,
+      total: orders.length,
+      link: [{ relation: 'self', url: request.nextUrl.href }],
+      entry: entry.length ? entry : undefined,
+    }, { headers: { 'Content-Type': 'application/fhir+json', 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return lisErrorResponse(error);
   }
-
-  let query = supabase
-    .from('lab_orders')
-    .select('*, patient:patients(*), loinc_test:loinc_catalog(*)')
-    .order('created_at', { ascending: false });
-
-  if (orderId) {
-    query = query.eq('id', orderId);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    return NextResponse.json(
-      { error: 'Gagal membangun FHIR Bundle', detail: error.message },
-      { status: 500 }
-    );
-  }
-
-  const orders = (data as LabOrder[] | null) ?? [];
-  return NextResponse.json({
-    resourceType: 'Bundle',
-    type: 'searchset',
-    source: 'supabase',
-    total: orders.length,
-    entry: orders.map((order) => ({
-      resource: toFhirServiceRequest(order),
-    })),
-  });
 }
 
-interface IncomingFhirDiagnosticPayload {
-  order_id?: string;
-  diagnosticReport?: FHIRDiagnosticReport;
-  numeric_value?: number | null;
-  abnormal_flag?: AbnormalFlag;
+function resultStatus(status: unknown) {
+  switch (status) {
+    case 'partial':
+    case 'preliminary':
+      return 'preliminary';
+    case 'final':
+      return 'final';
+    case 'amended':
+    case 'corrected':
+    case 'appended':
+      return 'amended';
+    default:
+      throw new LisError(422, 'Status DiagnosticReport tidak dapat disimpan sebagai hasil.');
+  }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as IncomingFhirDiagnosticPayload;
-    const report = body.diagnosticReport;
+    const access = await authorizeLis(request);
+    const body = await readBody(request);
+    const report = body.resourceType === 'DiagnosticReport' ? body : asObject(body.diagnosticReport);
+    if (report?.resourceType !== 'DiagnosticReport') {
+      throw new LisError(400, 'Payload harus menyertakan resource DiagnosticReport.');
+    }
+    rejectModifiers(report);
 
-    if (!body.order_id || !report || report.resourceType !== 'DiagnosticReport') {
-      return NextResponse.json(
-        {
-          error:
-            'Payload tidak valid: wajib menyertakan order_id dan diagnosticReport (resourceType: DiagnosticReport).',
-        },
-        { status: 400 }
-      );
+    const nextStatus = resultStatus(report.status);
+    if (nextStatus !== 'preliminary' && access.actor.role !== 'pathologist' && access.actor.role !== 'demo') {
+      throw new LisError(403, 'Hanya patolog terverifikasi yang boleh mengirim hasil final atau revisi.');
+    }
+    const reason = asText(body.reason);
+    if (nextStatus === 'amended' && (!reason || reason.length > 500)) {
+      throw new LisError(422, 'Sertakan alasan revisi (reason) paling banyak 500 karakter.');
     }
 
-    const reportId = report.id || `dr-fhir-${crypto.randomUUID().slice(0, 8)}`;
-    const resultValue =
-      report.conclusion ??
-      report.contained?.[0]?.valueString ??
-      (report.contained?.[0]?.valueQuantity
-        ? `${report.contained[0].valueQuantity.value} ${report.contained[0].valueQuantity.unit}`
-        : 'Reported via FHIR DiagnosticReport');
+    const reportId = asText(report.id) ?? (!isSupabaseConfigured ? `dr-fhir-${crypto.randomUUID()}` : undefined);
+    if (!reportId || !/^[A-Za-z0-9.-]{1,64}$/.test(reportId)) {
+      throw new LisError(400, 'ID DiagnosticReport yang stabil dan valid wajib disertakan.');
+    }
+    if (report.issued !== undefined && (typeof report.issued !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(report.issued) ||
+      !Number.isFinite(Date.parse(report.issued)))) {
+      throw new LisError(400, 'issued harus berupa FHIR instant dengan zona waktu.');
+    }
+    const codes = [...new Set(loincCodes(report.code))];
+    if (codes.length !== 1) throw new LisError(422, 'DiagnosticReport.code harus memuat satu kode LOINC.');
+    const [code] = codes;
 
-    const numericValue =
-      body.numeric_value ??
-      report.contained?.[0]?.valueQuantity?.value ??
-      null;
+    const orderId = asText(body.order_id);
+    if (body.order_id !== undefined && !orderId) throw new LisError(400, 'order_id tidak valid.');
+    const basedOn = readReferences(report.basedOn, 'ServiceRequest');
+    if (!orderId && basedOn.length !== 1) {
+      throw new LisError(400, 'Sertakan order_id atau satu referensi basedOn ServiceRequest.');
+    }
+    const order = orderId
+      ? await findOrder(access.db, orderId)
+      : await findOrder(access.db, basedOn[0], true);
+    if (!order && (isSupabaseConfigured || !orderId)) throw new LisError(404, 'Order tidak ditemukan.');
 
-    const abnormalFlag: AbnormalFlag = body.abnormal_flag ?? 'normal';
-
-    if (!isSupabaseConfigured) {
-      const audit = await recordAuditLog({
-        actorName: 'LIS FHIR R4 Bridge',
-        actorRole: 'Interoperability System',
-        action: 'RECEIVE_FHIR_DIAGNOSTIC_REPORT',
-        resourceType: 'lab_results',
-        resourceId: reportId,
-        metadata: {
-          order_id: body.order_id,
-          abnormal_flag: abnormalFlag,
-          mode: 'mock-fallback',
-        },
-      });
-
-      return NextResponse.json(
-        {
-          source: 'mock-fallback',
-          stored: false,
-          fhir_diagnostic_report_id: reportId,
-          result_value: resultValue,
-          audit: audit.log,
-        },
-        { status: 201 }
-      );
+    const [patientId] = readReferences(report.subject === undefined ? undefined : [report.subject], 'Patient');
+    if (!patientId) throw new LisError(422, 'DiagnosticReport.subject harus merujuk pasien.');
+    if (order && (
+      basedOn.some((id) => id !== serviceRequestId(order) && id !== order.id) ||
+      patientId !== order.patient_id || code !== order.loinc_code
+    )) {
+      throw new LisError(409, 'ServiceRequest, pasien, atau kode LOINC laporan tidak cocok dengan order.');
     }
 
-    const { data, error } = await supabase
-      .from('lab_results')
-      .insert({
-        order_id: body.order_id,
-        fhir_diagnostic_report_id: reportId,
-        result_value: resultValue,
-        numeric_value: numericValue,
-        abnormal_flag: abnormalFlag,
-        pathologist_notes: report.conclusion ?? null,
-        verified_by: report.performer?.[0]?.display ?? 'LIS Automated Bridge',
-        verified_at: report.issued || new Date().toISOString(),
-      })
-      .select()
-      .single();
+    const test = order?.loinc_test ?? (!isSupabaseConfigured
+      ? MOCK_LOINC_CATALOG.find((item) => item.code === code)
+      : undefined);
+    if (!test) throw new LisError(422, 'Kode LOINC laporan belum tersedia di katalog order.');
 
-    if (error) {
-      return NextResponse.json(
-        { error: 'Gagal menyimpan lab_results dari FHIR', detail: error.message },
-        { status: 500 }
-      );
+    const { quantity, text, synoptic } = mapObservation(body, report, patientId, code, test.pathology_type === 'anatomical');
+    const numericValue = quantity ? validateQuantity(quantity, catalogUcum(test)) : null;
+    if (body.numeric_value != null && body.numeric_value !== numericValue) {
+      throw new LisError(422, 'numeric_value harus sama dengan nilai Quantity Observation.');
     }
+    if (body.abnormal_flag !== undefined &&
+      (typeof body.abnormal_flag !== 'string' || !Object.hasOwn(interpretationCodes, body.abnormal_flag))) {
+      throw new LisError(400, 'abnormal_flag tidak valid.');
+    }
+    // The legacy envelope can carry a flag, but the catalog determines the stored interpretation.
+    const abnormalFlag = numericValue === null ? 'normal' : evaluateAbnormalFlag(numericValue, test);
+    const conclusion = asText(report.conclusion);
+    const resultValue = numericValue !== null ? `${numericValue} ${test.unit}`
+      : text ?? conclusion ?? (synoptic ? 'Laporan sinoptik patologi anatomi' : undefined);
+    if (!resultValue) throw new LisError(422, 'DiagnosticReport tidak memuat hasil yang dapat disimpan.');
 
-    const nextStatus =
-      report.status === 'final' ? 'final' : 'preliminary';
-    await supabase
-      .from('lab_orders')
-      .update({ status: nextStatus })
-      .eq('id', body.order_id);
+    const result = await processResult(access, {
+      order_id: order?.id ?? orderId!,
+      fhir_diagnostic_report_id: reportId,
+      result_value: resultValue,
+      numeric_value: numericValue,
+      synoptic_data: synoptic,
+      abnormal_flag: abnormalFlag,
+      pathologist_notes: conclusion ?? null,
+    }, nextStatus, { commit: true, expectedVersion: resultVersion(request), reason });
 
-    const audit = await recordAuditLog({
-      actorName: 'LIS FHIR R4 Bridge',
-      actorRole: 'Interoperability System',
-      action: 'RECEIVE_FHIR_DIAGNOSTIC_REPORT',
-      resourceType: 'lab_results',
-      resourceId: reportId,
-      metadata: {
-        order_id: body.order_id,
-        abnormal_flag: abnormalFlag,
-        order_status_updated_to: nextStatus,
-      },
+    return NextResponse.json({
+      ...result,
+      result_value: resultValue,
+      numeric_value: numericValue,
+      abnormal_flag: abnormalFlag,
+      synoptic_data: synoptic,
+      order_status: nextStatus,
+    }, {
+      status: 201,
+      headers: result.data ? { ETag: `"${result.data.version}"`, 'Cache-Control': 'no-store' } : { 'Cache-Control': 'no-store' },
     });
-
-    return NextResponse.json(
-      {
-        source: 'supabase',
-        data,
-        audit: audit.log,
-      },
-      { status: 201 }
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid JSON payload';
-    return NextResponse.json({ error: message }, { status: 400 });
+  } catch (error) {
+    return lisErrorResponse(error);
   }
 }
