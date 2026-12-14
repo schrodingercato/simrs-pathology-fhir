@@ -9,6 +9,16 @@
 - `auto_commit` mengisi hasil awal untuk order yang sudah `in_progress`. Retry dengan hasil simulasi yang sama memakai ID laporan yang sama dan mempertahankan versi. Simulasi dengan hasil berbeda tidak mengganti hasil yang sudah tersimpan. Lakukan revisi lewat rute FHIR. Mode demo mengembalikan `stored: false`.
 - Respons gagal bertahap dapat memuat `stage`, ID laporan, versi hasil, status order yang terkonfirmasi, dan status audit. Jika hasil sudah tersimpan, periksa order dan ulangi dengan ID serta payload yang sama. Audit pada percobaan ulang dapat menghasilkan entri tambahan.
 
+## Pre-validation DiagnosticReport
+
+Kirim `POST /api/lis/fhir/validate` dengan resource DiagnosticReport langsung atau envelope Workbench yang sama dengan POST penerimaan. Saat Supabase aktif, kirim bearer token yang sama. Di mode demo, pemeriksaan memakai fixture lokal. Order UI demo yang belum tersimpan hanya dapat diperiksa dari payload dan katalog demo.
+
+Respons memakai `application/fhir+json`. HTTP 200 berisi OperationOutcome dengan issue `information/informational`. Respons gagal membawa severity, kode FHIR, diagnostics, dan expression untuk masalah yang terkait field. Validator berhenti pada masalah pertama. Rute ini hanya membaca order, katalog, dan spesimen. Rute ini tidak memeriksa versi hasil atau kelayakan transisi saat penyimpanan, serta tidak menjalankan audit.
+
+Jika `DiagnosticReport.specimen` dikirim, gunakan `Specimen/{id}` atau referensi lokal ke Specimen contained dengan ID yang terdaftar pada order. Tipe Specimen contained, jika dikirim, harus menyertakan kode SNOMED CT yang cocok dengan data spesimen. Rute memeriksa profil yang didukung LIS tanpa menghubungi server FHIR atau terminologi eksternal.
+
+Jalankan regresi dari root proyek dengan Node.js 22.15+ menggunakan `node src/app/api/lis/fhir/prevalidation.test.cjs` untuk demo dan `node src/app/api/lis/fhir/prevalidation.test.cjs --configured` untuk Auth dan PostgREST tiruan. Pengujian tidak membuka koneksi Supabase asli.
+
 ## Perubahan bersama yang perlu dikoordinasikan
 
 - **Autentikasi dan RLS.** Sediakan sesi Supabase Auth untuk Workbench, penerbitan peran server, dan pengiriman bearer token. RLS serta hak akses tabel prototipe perlu diperketat agar akses langsung PostgREST mengikuti kontrol yang sama. Rute meneruskan token untuk query klinis. Helper audit bersama masih memakai klien anonim dan perlu menerima konteks autentikasi atau diganti dengan mekanisme audit server yang terotorisasi.
