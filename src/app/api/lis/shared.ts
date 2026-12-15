@@ -67,7 +67,7 @@ export function validateOrderId(orderId: string) {
   if (!uuidPattern.test(orderId)) throw new LisError(400, 'order_id harus berupa UUID.');
 }
 
-export function serviceRequestId(order: LabOrder) {
+export function serviceRequestId(order: Pick<LabOrder, 'id' | 'fhir_service_request_id'>) {
   const id = order.fhir_service_request_id;
   return id && /^[A-Za-z0-9.-]{1,64}$/.test(id) ? id : `sr-${order.id}`;
 }

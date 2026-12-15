@@ -19,6 +19,34 @@ Jika `DiagnosticReport.specimen` dikirim, gunakan `Specimen/{id}` atau referensi
 
 Jalankan regresi dari root proyek dengan Node.js 22.15+ menggunakan `node src/app/api/lis/fhir/prevalidation.test.cjs` untuk demo dan `node src/app/api/lis/fhir/prevalidation.test.cjs --configured` untuk Auth dan PostgREST tiruan. Pengujian tidak membuka koneksi Supabase asli.
 
+## Ekspor hasil DiagnosticReport
+
+Contoh permintaan mode demo.
+
+```http
+GET /api/lis/fhir/export?order_id=22222222-2222-4222-8222-222222222201
+Accept: application/fhir+json
+```
+
+Saat Supabase aktif, sertakan `Authorization: Bearer <token>`. HTTP 200 berisi `DiagnosticReport`, sebuah Observation di `contained`, serta header `X-LIS-Result-Version`. Cuplikan respons demo.
+
+```json
+{
+  "resourceType": "DiagnosticReport",
+  "id": "44444444-4444-4444-8444-444444444401",
+  "status": "final",
+  "basedOn": [{ "reference": "ServiceRequest/sr-fhir-2026-0001" }],
+  "subject": { "reference": "Patient/11111111-1111-4111-8111-111111111101" },
+  "result": [{ "reference": "#obs-44444444-4444-4444-8444-444444444401" }]
+}
+```
+
+ID ekspor berasal dari ID baris hasil. ID laporan masuk dipertahankan sebagai identifier. Status order harus final atau amended dengan tepat satu hasil aktif, versi valid, dan verifikasi tercatat. Konflik atau status belum final mengembalikan HTTP 409. Order tak ditemukan mengembalikan 404, data yang tidak bisa dipetakan mengembalikan 422, dan semua kegagalan memakai OperationOutcome.
+
+Ekspor memetakan flag tersimpan ke kode interpretasi HL7. Hasil numerik hanya diekspor jika angka dan satuan yang tersimpan pada teks hasil cocok dengan nilai numerik dan katalog. Komponen sinoptik yang dikenali memakai kode lokal yang sama dengan rute penerimaan. Kolom skema saat ini tidak menghubungkan hasil dengan spesimen tertentu, sehingga `specimen` dan coding SNOMED CT spesimen tidak disertakan. Referensi spesimen dan kodenya tersedia pada ekspor ServiceRequest. Waktu publikasi, waktu efektif pemeriksaan, dan identitas performer tidak diturunkan dari data verifikasi.
+
+Regresi di atas juga mencakup ekspor PK, PA amended, konflik versi, akses tanpa token, dan penolakan satuan yang tidak cocok. Pengambilan status dan hasil memakai satu kueri baca. Konsistensi transaksi pada penulis lintas modul tetap bergantung pada tindak lanjut Lead.
+
 ## Perubahan bersama yang perlu dikoordinasikan
 
 - **Autentikasi dan RLS.** Sediakan sesi Supabase Auth untuk Workbench, penerbitan peran server, dan pengiriman bearer token. RLS serta hak akses tabel prototipe perlu diperketat agar akses langsung PostgREST mengikuti kontrol yang sama. Rute meneruskan token untuk query klinis. Helper audit bersama masih memakai klien anonim dan perlu menerima konteks autentikasi atau diganti dengan mekanisme audit server yang terotorisasi.

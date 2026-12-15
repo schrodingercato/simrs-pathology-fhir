@@ -3,9 +3,9 @@ import { asObject, asObjects, asText, LisError, LOINC, validateQuantity } from '
 import { atField, FhirIssue } from './issue';
 
 const fhirId = /^[A-Za-z0-9.-]{1,64}$/;
-const synopticSystem = 'urn:simrs:pathology:synoptic-field';
+export const synopticSystem = 'urn:simrs:pathology:synoptic-field';
 const observationStatuses = ['registered', 'preliminary', 'final', 'amended', 'corrected'];
-const textFields = new Set([
+export const textFields = new Set([
   'histologic_type', 'nottingham_grade', 'margins', 'lymph_node_status', 'ptnm_stage', 'bethesda_category',
 ]);
 

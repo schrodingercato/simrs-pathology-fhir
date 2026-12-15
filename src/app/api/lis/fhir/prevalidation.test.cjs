@@ -24,10 +24,11 @@ require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileMo
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText, filename);
 
-const { MOCK_LAB_ORDERS, MOCK_SPECIMENS } = require('@/lib/mock-data');
+const { MOCK_LAB_ORDERS, MOCK_LAB_RESULTS, MOCK_SPECIMENS } = require('@/lib/mock-data');
 const order = MOCK_LAB_ORDERS.find((item) => item.loinc_code === '10839-9');
 const specimen = MOCK_SPECIMENS.find((item) => item.order_id === order.id);
 let calls = [];
+let snapshot;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input);
   const method = init?.method ?? 'GET';
@@ -39,11 +40,17 @@ globalThis.fetch = async (input, init) => {
     return Response.json({ id: 'analyst', app_metadata: { lis_role: 'lab_analyst' }, aud: 'authenticated' });
   }
   assert.equal(url.pathname, '/rest/v1/lab_orders');
+  if (url.searchParams.has('lab_results.limit')) {
+    assert.equal(url.searchParams.get('lab_results.limit'), '2');
+    assert.match(url.searchParams.get('select'), /lab_results\(\*\)/);
+    return Response.json(snapshot ? [snapshot] : []);
+  }
   return Response.json([{ ...order, specimens: [specimen] }]);
 };
 
 const validator = require('./validate/route.ts');
 const ingest = require('./route.ts');
+const exporter = require('./export/route.ts');
 const url = 'http://localhost/api/lis/fhir/validate';
 const code = { coding: [{ system: 'http://loinc.org', code: order.loinc_code }] };
 const fixture = {
@@ -123,5 +130,79 @@ test('rejects unauthenticated configured access before order lookup', { skip: !c
   const response = await validator.POST(request(fixture, ''));
   assert.equal(response.status, 401);
   assert.equal((await response.json()).issue[0].code, 'login');
+  assert.deepEqual(calls, []);
+});
+
+const exportResult = (id = order.id, token = configured ? 'analyst-token' : '') =>
+  exporter.GET(new NextRequest('http://localhost/api/lis/fhir/export?order_id=' + id, {
+    headers: token ? { Authorization: 'Bearer ' + token } : {},
+  }));
+
+test('exports final PK with stable identities and only stored clinical details', async () => {
+  const result = MOCK_LAB_RESULTS.find((item) => item.order_id === order.id);
+  snapshot = { ...order, lab_results: [result] };
+  calls = [];
+  const response = await exportResult();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/fhir+json');
+  assert.equal(response.headers.get('x-lis-result-version'), String(result.version));
+  const report = await response.json();
+  const observation = report.contained[0];
+  assert.equal(report.id, result.id);
+  assert.equal(report.status, 'final');
+  assert.equal(report.basedOn[0].reference, 'ServiceRequest/' + order.fhir_service_request_id);
+  assert.equal(report.subject.reference, 'Patient/' + order.patient_id);
+  assert.equal(report.result[0].reference, '#' + observation.id);
+  assert.equal(observation.valueQuantity.code, 'ng/mL');
+  assert.equal(observation.interpretation[0].coding[0].code, 'HH');
+  assert.equal(report.issued, undefined);
+  assert.equal(report.specimen, undefined);
+  assert.equal(observation.specimen, undefined);
+  assert.equal((await (await exportResult()).json()).id, report.id);
+  assert.equal(calls.length, configured ? 4 : 0);
+});
+
+test('exports amended PA components using local codes and UCUM', { skip: !configured }, async () => {
+  const paOrder = MOCK_LAB_ORDERS.find((item) => item.loinc_code !== order.loinc_code && item.loinc_test.pathology_type === 'anatomical');
+  const result = MOCK_LAB_RESULTS.find((item) => item.order_id === paOrder.id);
+  snapshot = { ...paOrder, status: 'amended', lab_results: [{
+    ...result, verified_by: 'demo-pathologist', verified_at: new Date(0).toISOString(), version: 2,
+  }] };
+  const response = await exportResult(paOrder.id);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.equal(report.status, 'amended');
+  assert.equal(report.contained[0].status, 'amended');
+  const components = report.contained[0].component;
+  assert.equal(components.find((item) => item.code.coding[0].code === 'tumor_size_cm').valueQuantity.code, 'cm');
+  assert.equal(components.filter((item) => item.code.coding[0].code === 'ihc_panel_recommended').length, 4);
+});
+
+test('blocks unfinished, unknown, unverified or ambiguous results', async () => {
+  const result = MOCK_LAB_RESULTS.find((item) => item.order_id === order.id);
+  if (configured) {
+    snapshot = { ...order, lab_results: [result, { ...result, version: result.version + 1 }] };
+    const conflict = await exportResult();
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).issue[0].code, 'conflict');
+    snapshot = { ...order, lab_results: [{ ...result, verified_at: null }] };
+    assert.equal((await exportResult()).status, 409);
+    snapshot = { ...order, lab_results: [{ ...result, result_value: '1.85 mg/dL' }] };
+    assert.equal((await exportResult()).status, 422);
+    snapshot = { ...order, status: 'preliminary', lab_results: [result] };
+    assert.equal((await exportResult()).status, 409);
+    snapshot = undefined;
+  } else {
+    const pending = MOCK_LAB_ORDERS.find((item) => item.status === 'in_progress');
+    assert.equal((await exportResult(pending.id)).status, 409);
+  }
+  assert.equal((await exportResult('00000000-0000-4000-8000-000000000000')).status, 404);
+});
+
+test('blocks unauthenticated export before database lookup', { skip: !configured }, async () => {
+  calls = [];
+  const response = await exportResult(order.id, '');
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).resourceType, 'OperationOutcome');
   assert.deepEqual(calls, []);
 });
