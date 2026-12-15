@@ -35,11 +35,23 @@ globalThis.fetch = async (input, init) => {
   calls.push([url.pathname, method]);
   assert.equal(configured, true);
   assert.equal(method, 'GET');
-  assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer analyst-token');
+  const authorization = new Headers(init?.headers).get('authorization');
   if (url.pathname === '/auth/v1/user') {
+    if (authorization === 'Bearer integration-token') {
+      return Response.json({ id: 'integration', app_metadata: { lis_role: 'lis_integration' }, aud: 'authenticated' });
+    }
+    assert.equal(authorization, 'Bearer analyst-token');
     return Response.json({ id: 'analyst', app_metadata: { lis_role: 'lab_analyst' }, aud: 'authenticated' });
   }
+  assert.equal(authorization, 'Bearer analyst-token');
   assert.equal(url.pathname, '/rest/v1/lab_orders');
+  if (url.searchParams.get('lab_results.limit') === '101') {
+    assert.equal(url.searchParams.get('select'), 'id,status,lab_results(id,fhir_diagnostic_report_id,version,verified_by,verified_at)');
+    assert.equal(url.searchParams.get('order'), 'id.asc');
+    const after = url.searchParams.get('id')?.slice(3);
+    return Response.json(reconciliationFixtures.filter(({ id }) => !after || id > after)
+      .slice(0, Number(url.searchParams.get('limit'))));
+  }
   if (url.searchParams.has('lab_results.limit')) {
     assert.equal(url.searchParams.get('lab_results.limit'), '2');
     assert.match(url.searchParams.get('select'), /lab_results\(\*\)/);
@@ -51,6 +63,9 @@ globalThis.fetch = async (input, init) => {
 const validator = require('./validate/route.ts');
 const ingest = require('./route.ts');
 const exporter = require('./export/route.ts');
+const reconciliation = require('../reconciliation/route.ts');
+const { reconcileOrder } = require('../reconciliation/check.ts');
+const { reconciliationFixtures } = require('../reconciliation/fixtures.ts');
 const url = 'http://localhost/api/lis/fhir/validate';
 const code = { coding: [{ system: 'http://loinc.org', code: order.loinc_code }] };
 const fixture = {
@@ -205,4 +220,53 @@ test('blocks unauthenticated export before database lookup', { skip: !configured
   assert.equal(response.status, 401);
   assert.equal((await response.json()).resourceType, 'OperationOutcome');
   assert.deepEqual(calls, []);
+});
+
+const reconcile = (query = '', token = configured ? 'analyst-token' : '') =>
+  reconciliation.GET(new NextRequest('http://localhost/api/lis/reconciliation?' + query, {
+    headers: token ? { Authorization: 'Bearer ' + token } : {},
+  }));
+
+test('paginates scanned orders and returns only findings', async () => {
+  const first = await reconcile('limit=1');
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('cache-control'), 'no-store');
+  const clean = await first.json();
+  assert.equal(clean.scanned_orders, 1);
+  assert.deepEqual(clean.findings, []);
+  assert.equal(clean.next_cursor, reconciliationFixtures[0].id);
+  const response = await reconcile('limit=5&cursor=' + clean.next_cursor);
+  assert.equal(response.status, 200);
+  const last = await response.json();
+  assert.equal(last.next_cursor, null);
+  assert.deepEqual(last.findings.map(({ issues }) => issues[0]), [
+    'missing_result', 'duplicate_active_results', 'verified_result_on_unfinalized_order', 'incomplete_verification',
+  ]);
+  assert.ok(last.findings.every((item) => Object.keys(item).length === 3));
+  assert.equal((await reconcile('limit=51')).status, 400);
+  assert.equal((await reconcile('cursor=invalid')).status, 400);
+});
+
+test('distinguishes amendment history, ambiguous lineage and active version ties', () => {
+  const amended = reconciliationFixtures.find((item) => item.status === 'amended');
+  const [old, latest] = amended.lab_results;
+  assert.deepEqual(reconcileOrder(amended), []);
+  assert.deepEqual(reconcileOrder({ ...amended, lab_results: [latest, old] }), []);
+  assert.deepEqual(reconcileOrder({ ...amended, lab_results: [latest, { ...old, version: latest.version }] }),
+    ['duplicate_active_results']);
+  assert.deepEqual(reconcileOrder({ ...amended, lab_results: [latest, { ...old, fhir_diagnostic_report_id: null }] }),
+    ['ambiguous_result_lineage']);
+  assert.deepEqual(reconcileOrder({ ...amended, lab_results: [
+    latest, { ...old, fhir_diagnostic_report_id: 'another-report', version: latest.version },
+  ] }), ['ambiguous_result_lineage']);
+  assert.deepEqual(reconcileOrder({ ...amended, lab_results: Array(101).fill(latest) }),
+    ['result_history_limit_exceeded']);
+});
+
+test('rejects reconciliation without an operational role before PostgREST', { skip: !configured }, async () => {
+  calls = [];
+  assert.equal((await reconcile('', '')).status, 401);
+  assert.deepEqual(calls, []);
+  assert.equal((await reconcile('', 'integration-token')).status, 403);
+  assert.deepEqual(calls, [['/auth/v1/user', 'GET']]);
 });

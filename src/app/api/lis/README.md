@@ -47,6 +47,35 @@ Ekspor memetakan flag tersimpan ke kode interpretasi HL7. Hasil numerik hanya di
 
 Regresi di atas juga mencakup ekspor PK, PA amended, konflik versi, akses tanpa token, dan penolakan satuan yang tidak cocok. Pengambilan status dan hasil memakai satu kueri baca. Konsistensi transaksi pada penulis lintas modul tetap bergantung pada tindak lanjut Lead.
 
+## Rekonsiliasi hasil dan order
+
+`GET /api/lis/reconciliation?limit=2` memindai order dalam urutan UUID. `limit` berlaku untuk order yang diperiksa (default 25, maksimum 50). Sertakan `cursor=<next_cursor>` untuk halaman berikutnya. Halaman yang bersih bisa mengembalikan `findings: []` bersama cursor lanjutan. Saat Supabase aktif, kirim bearer token akun dengan peran `lab_analyst` atau `pathologist`.
+
+Contoh respons demo.
+
+```json
+{
+  "source": "mock-fallback",
+  "scanned_orders": 2,
+  "next_cursor": "22222222-2222-4222-8222-222222222292",
+  "findings": [{
+    "order_id": "22222222-2222-4222-8222-222222222292",
+    "order_status": "final",
+    "issues": ["missing_result"]
+  }]
+}
+```
+
+- `missing_result` berlaku untuk order preliminary, final atau amended tanpa hasil.
+- `duplicate_active_results` menandai versi teratas yang seri dalam satu ID laporan, atau kandidat lintas laporan dengan versi yang sama pada order selain amended. Versi lebih rendah dalam satu ID laporan diperlakukan sebagai riwayat.
+- `ambiguous_result_lineage` berarti skema tidak cukup untuk memilih hasil aktif lintas ID laporan. Pada order amended, ID laporan yang berbeda bisa merupakan revisi sah dan dilaporkan untuk peninjauan.
+- `incomplete_verification` menandai hasil final/amended tanpa verifikator dan waktu valid, atau metadata verifikasi parsial. `verified_result_on_unfinalized_order` menandai hasil terverifikasi dengan status order belum final.
+- `invalid_result_version` dan `result_history_limit_exceeded` meminta peninjauan saat versi tidak valid atau order memiliki lebih dari 100 baris hasil.
+
+Rute hanya membaca kolom yang diperlukan dan mengembalikan ID order, status, serta kode temuan. Tidak ada koreksi, perubahan status, atau penulisan audit. Satu halaman membaca order dan hasil dalam satu kueri. Halaman terpisah dapat mencerminkan perubahan berbeda saat penulis lain aktif. Visibilitas baris mengikuti RLS dan peran akun. Skema belum menyimpan penanda hasil aktif lintas ID laporan, sehingga temuan ambiguitas membutuhkan peninjauan manual.
+
+Jalankan regresi menggunakan perintah demo dan `--configured` di bagian pre-validation. Cakupannya meliputi paginasi melewati halaman bersih, otorisasi, dan pemisahan amendment sah dari konflik hasil.
+
 ## Perubahan bersama yang perlu dikoordinasikan
 
 - **Autentikasi dan RLS.** Sediakan sesi Supabase Auth untuk Workbench, penerbitan peran server, dan pengiriman bearer token. RLS serta hak akses tabel prototipe perlu diperketat agar akses langsung PostgREST mengikuti kontrol yang sama. Rute meneruskan token untuk query klinis. Helper audit bersama masih memakai klien anonim dan perlu menerima konteks autentikasi atau diganti dengan mekanisme audit server yang terotorisasi.
