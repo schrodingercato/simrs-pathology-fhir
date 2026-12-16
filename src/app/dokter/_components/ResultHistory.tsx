@@ -375,7 +375,7 @@ export function ResultHistory({
                   aria-expanded={expanded}
                   className={cn(
                     'w-full px-5 py-3.5 flex items-start gap-3 text-left cursor-pointer hover:bg-[var(--color-paper)]',
-                    critical && 'border-l-4 border-[var(--color-critical)]'
+                    critical && 'bg-[var(--danger-soft)]/50'
                   )}
                 >
                   <span

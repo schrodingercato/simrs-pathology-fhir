@@ -1,67 +1,113 @@
 @import "tailwindcss";
 
 :root {
-  --color-paper: #f8fafc;
-  --color-paper-2: #f1f5f9;
-  --color-surface: #ffffff;
-  --color-ink: #0f172a;
-  --color-ink-2: #334155;
-  --color-muted: #64748b;
-  --color-rule: #e2e8f0;
-  --color-rule-strong: #cbd5e1;
-  --color-accent: #0f766e;
-  --color-accent-deep: #115e59;
-  --color-accent-soft: #f0fdfa;
-  --color-accent-border: #99f6e4;
-  --color-accent-ink: #ffffff;
-  --color-critical: #dc2626;
-  --color-critical-soft: #fef2f2;
-  --color-critical-rule: #fecaca;
-  --color-warn: #b45309;
-  --color-warn-soft: #fffbeb;
-  --color-warn-rule: #fde68a;
-  --color-focus: #0d9488;
-  --radius-card: 12px;
-  --radius-control: 8px;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  /* Token semantik wajib SIMRS Patologi (cool clinical neutral, WCAG 2.2 AA) */
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-2: #edf1f5;
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --line: #cbd5e1;
+  --line-strong: #64748b;
+  --accent: #0f6e67;
+  --accent-hover: #0b5650;
+  --accent-soft: #ebf7f6;
+  --accent-border: #99d5cf;
+  --accent-ink: #ffffff;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-line: #fca5a5;
+  --warn: #92400e;
+  --warn-soft: #fffbeb;
+  --warn-line: #fcd34d;
+  --focus: #0f6e67;
+
+  /* Skala radius tegas profesional (4px, 6px, 8px) */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Alias kompatibilitas untuk seluruh modul tim */
+  --color-paper: var(--bg);
+  --color-paper-2: var(--surface-2);
+  --color-surface: var(--surface);
+  --color-ink: var(--text);
+  --color-ink-2: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-rule: var(--line);
+  --color-rule-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-deep: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+  --color-accent-ink: var(--accent-ink);
+  --color-critical: var(--danger);
+  --color-critical-soft: var(--danger-soft);
+  --color-critical-rule: var(--danger-line);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-rule: var(--warn-line);
+  --color-focus: var(--focus);
+  --radius-card: var(--radius-lg);
+  --radius-control: var(--radius-md);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 @theme inline {
-  --color-background: var(--color-paper);
-  --color-foreground: var(--color-ink);
-  --font-display: var(--font-schibsted);
-  --font-sans: var(--font-instrument);
-  --font-mono: var(--font-dm-mono);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --font-display: var(--font-ibm-plex-sans);
+  --font-sans: var(--font-ibm-plex-sans);
+  --font-mono: var(--font-ibm-plex-mono);
 }
 
 html,
 body {
   overflow-x: clip;
-  background-color: var(--color-paper);
-  color: var(--color-ink);
-  font-family: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ibm-plex-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
 h1,
 h2,
 h3 {
-  font-family: var(--font-schibsted), ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: -0.02em;
+  font-family: var(--font-ibm-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.015em;
 }
 
+table,
+th,
+td,
+.font-mono,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
 .card-elevated {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-card);
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
 
+button,
+a,
+input,
+select,
+textarea {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
 :focus-visible {
-  outline: 2px solid var(--color-focus);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 

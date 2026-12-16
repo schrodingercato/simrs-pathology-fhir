@@ -53,13 +53,13 @@ export function FlagBadge({
     return (
       <span
         className={cn(
-          'inline-flex items-center gap-1 rounded-full font-bold uppercase tracking-wide whitespace-nowrap',
-          'bg-[var(--color-critical)] text-white shadow-sm ring-2 ring-[var(--color-critical-rule)]',
-          size === 'lg' ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[10px]'
+          'inline-flex items-center gap-1 rounded-[var(--radius-sm)] font-semibold whitespace-nowrap',
+          'bg-[var(--danger)] text-white',
+          size === 'lg' ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[11px]'
         )}
       >
         <AlertTriangle
-          className={cn(size === 'lg' ? 'h-3.5 w-3.5' : 'h-3 w-3', 'animate-pulse')}
+          className={cn(size === 'lg' ? 'h-3.5 w-3.5' : 'h-3 w-3')}
         />
         {meta.label}
       </span>

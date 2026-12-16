@@ -270,9 +270,9 @@ export function SignOffTab({
                     </span>
                   </p>
                   <p className="text-xs text-[var(--color-ink-2)]">
-                    LOINC {order.loinc_code} —{' '}
-                    {order.loinc_test?.test_name ?? 'Pemeriksaan Patologi'} •
-                    DPJP: {order.doctor_name}
+                    <span className="font-mono">LOINC {order.loinc_code}</span> —{' '}
+                    {order.loinc_test?.test_name ?? 'Pemeriksaan Patologi'} (DPJP:{' '}
+                    {order.doctor_name})
                   </p>
                 </div>
 

@@ -58,8 +58,8 @@ export function CriticalAlertBanner({
       className="rounded-[var(--radius-card)] border-2 border-[var(--color-critical)] bg-[var(--color-critical-soft)] p-4 space-y-3"
     >
       <div className="flex items-center gap-2">
-        <span className="h-8 w-8 rounded-full bg-[var(--color-critical)] text-white flex items-center justify-center shrink-0">
-          <BellRing className="h-4 w-4 animate-pulse" />
+        <span className="h-8 w-8 rounded-[var(--radius-md)] bg-[var(--danger)] text-white flex items-center justify-center shrink-0">
+          <BellRing className="h-4 w-4" />
         </span>
         <div>
           <p className="text-sm font-bold text-[var(--color-critical)]">

@@ -289,10 +289,11 @@ export function SpecimenTab({
                       {order.loinc_test?.test_name ?? 'Pemeriksaan Patologi'}
                     </p>
                     <p className="text-[11px] text-[var(--color-muted)]">
-                      Spesimen: {order.loinc_test?.specimen_name ?? '-'} • SNOMED{' '}
+                      Spesimen: {order.loinc_test?.specimen_name ?? '-'} (SNOMED{' '}
                       <span className="font-mono">
                         {order.loinc_test?.snomed_specimen_code ?? '-'}
                       </span>
+                      )
                     </p>
                   </div>
 
@@ -355,8 +356,10 @@ export function SpecimenTab({
                       {spec.barcode}
                     </p>
                     <p className="text-xs text-[var(--color-muted)] mt-0.5">
-                      {linkedOrder?.order_number ?? spec.order_id} • SNOMED{' '}
-                      <span className="font-mono">{spec.snomed_code}</span> —{' '}
+                      <span className="font-mono">
+                        {linkedOrder?.order_number ?? spec.order_id}
+                      </span>{' '}
+                      (SNOMED <span className="font-mono">{spec.snomed_code}</span>) —{' '}
                       {spec.handled_by ?? '-'}
                     </p>
                     {spec.rejection_reason && (
@@ -490,8 +493,8 @@ export function SpecimenTab({
             snomedCode={activeSnomedCode}
             subtitle={
               selectedOrder
-                ? `${selectedOrder.patient?.mrn ?? '-'} • ${selectedOrder.order_number}`
-                : 'Instalasi Patologi • Pre-Analitik'
+                ? `${selectedOrder.patient?.mrn ?? '-'} / ${selectedOrder.order_number}`
+                : 'Instalasi Patologi — Pre-Analitik'
             }
           />
         </div>

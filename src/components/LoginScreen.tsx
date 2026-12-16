@@ -66,11 +66,11 @@ export function LoginScreen() {
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#083B37]/95 via-[#0F766E]/80 to-[#0F766E]/70"
+          className="absolute inset-0 bg-[#0B3B39]/85"
         />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="h-11 w-11 rounded-xl bg-white shadow-sm overflow-hidden flex items-center justify-center shrink-0">
+          <div className="h-11 w-11 rounded-[var(--radius-md)] bg-white overflow-hidden flex items-center justify-center shrink-0">
             <Image
               src="/images/logo-rs.jpg"
               alt="Logo RS SIMRS Patologi"
@@ -195,13 +195,13 @@ export function LoginScreen() {
                 required
                 value={practitionerName}
                 onChange={(e) => setPractitionerName(e.target.value)}
-                className="w-full h-10 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] text-sm text-[var(--color-ink)]"
+                className="w-full h-11 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] text-sm text-[var(--color-ink)]"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full h-10 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full h-11 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               Masuk ke Workspace
               <ArrowRight className="h-4 w-4" />

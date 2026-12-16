@@ -123,8 +123,8 @@ export function ReportPreview({
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 flex items-center justify-center"
           >
-            <span className="text-6xl font-black tracking-widest text-[var(--color-warn)]/10 -rotate-12 select-none">
-              HASIL SEMENTARA
+            <span className="text-5xl font-bold text-[var(--color-warn)]/15 -rotate-12 select-none">
+              Hasil Sementara
             </span>
           </div>
         )}
@@ -149,7 +149,7 @@ export function ReportPreview({
                 Departemen Patologi &amp; Laboratorium Diagnostik
               </p>
               <p className="text-[11px] text-[var(--color-muted)] mt-1">
-                Jl. Kesehatan No. 45, Jakarta • ISO 15189 • KARS Accredited
+                Jl. Kesehatan No. 45, Jakarta — ISO 15189, Terakreditasi KARS
               </p>
             </div>
           </div>
@@ -206,7 +206,7 @@ export function ReportPreview({
 
         {/* Hasil pemeriksaan */}
         <section className="space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--color-ink-2)]">
+          <h3 className="text-xs font-semibold text-[var(--color-ink-2)]">
             Hasil Pemeriksaan — {test ? PATHOLOGY_LABEL[test.pathology_type] : ''}
           </h3>
           <table className="w-full text-xs border border-[var(--color-rule)]">
@@ -303,8 +303,8 @@ export function ReportPreview({
               </p>
               <p>FHIR DiagnosticReport: {result.fhir_diagnostic_report_id ?? '-'}</p>
               <p>FHIR ServiceRequest: {order.fhir_service_request_id ?? '-'}</p>
-              <p className="text-[10px]">
-                Versi laporan {result.version} • Dicetak {formatDateTime(new Date().toISOString())}
+              <p className="text-[11px]">
+                Versi laporan {result.version}, dicetak {formatDateTime(new Date().toISOString())}
               </p>
             </div>
           </div>

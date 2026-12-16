@@ -111,7 +111,7 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="lg:hidden p-1.5 rounded-lg text-[var(--color-muted)] hover:bg-[var(--color-paper-2)]"
+            className="lg:hidden h-11 w-11 rounded-[var(--radius-control)] inline-flex items-center justify-center text-[var(--color-muted)] hover:bg-[var(--color-paper-2)]"
             aria-label="Tutup menu"
           >
             <X className="h-4 w-4" />
@@ -199,12 +199,12 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
 
       {/* Konten Utama */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-20 h-14 bg-[var(--color-surface)]/90 backdrop-blur-md border-b border-[var(--color-rule)] px-4 sm:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-14 bg-[var(--surface)] border-b border-[var(--line)] px-4 sm:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] text-[var(--color-ink)]"
+              className="lg:hidden h-11 w-11 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] inline-flex items-center justify-center text-[var(--text)]"
               aria-label="Buka navigasi"
             >
               <Menu className="h-4 w-4" />

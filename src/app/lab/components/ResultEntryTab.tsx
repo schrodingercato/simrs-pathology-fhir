@@ -706,10 +706,10 @@ export function ResultEntryTab({
                   <div className="flex items-center gap-1.5">
                     <span
                       className={cn(
-                        'px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border',
+                        'px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-semibold border',
                         isPA
-                          ? 'bg-violet-50 text-violet-700 border-violet-200'
-                          : 'bg-sky-50 text-sky-700 border-sky-200'
+                          ? 'bg-violet-50 text-violet-800 border-violet-200'
+                          : 'bg-sky-50 text-sky-800 border-sky-200'
                       )}
                     >
                       {isPA ? 'PA' : 'PK'}
@@ -783,7 +783,7 @@ export function ResultEntryTab({
                   </h2>
                 </div>
                 <p className="text-xs text-[var(--color-muted)] mt-1">
-                  {selectedOrder.order_number} •{' '}
+                  <span className="font-mono">{selectedOrder.order_number}</span> —{' '}
                   {selectedOrder.patient?.full_name} ({selectedOrder.patient?.mrn})
                 </p>
               </div>
@@ -965,7 +965,7 @@ export function ResultEntryTab({
                   </h2>
                 </div>
                 <p className="text-xs text-[var(--color-muted)] mt-1">
-                  {selectedOrder.order_number} •{' '}
+                  <span className="font-mono">{selectedOrder.order_number}</span> —{' '}
                   {selectedOrder.patient?.full_name} ({selectedOrder.patient?.mrn})
                 </p>
               </div>
