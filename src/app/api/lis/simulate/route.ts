@@ -1,180 +1,154 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { recordAuditLog } from '@/lib/audit';
+﻿import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 import { MOCK_LOINC_CATALOG } from '@/lib/mock-data';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import type {
-  AbnormalFlag,
-  FHIRDiagnosticReport,
-  LoincTest,
-} from '@/types/simrs';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import type { FHIRDiagnosticReport, FHIRObservationSummary, LoincTest } from '@/types/simrs';
+import { authorizeLis, type LisAccess } from '../auth';
+import { processResult } from '../results';
+import {
+  asText, catalogUcum, evaluateAbnormalFlag, findOrder, INTERPRETATION, interpretationCodes,
+  LisError, lisErrorResponse, LOINC, readBody, serviceRequestId, UCUM,
+} from '../shared';
 
-/**
- * SANDBOX ANGGOTA 4: ANALYZER SIMULATOR & CRITICAL VALUE DETECTOR
- * (src/app/api/lis/simulate/route.ts)
- * ----------------------------------------------------------------------------
- * Mensimulasikan pemrosesan alat laboratorium (Hematology/Chemistry Analyzer),
- * mendeteksi nilai kritis (critical_low / critical_high), dan mengembalikan
- * FHIR DiagnosticReport standar.
- */
-
-interface SimulateRequestBody {
-  order_id?: string;
-  loinc_code?: string;
-  simulated_value?: number;
-  force_critical?: boolean;
+async function findTest(db: LisAccess['db'], code: string): Promise<LoincTest | undefined> {
+  if (!isSupabaseConfigured) return MOCK_LOINC_CATALOG.find((item) => item.code === code);
+  const { data, error } = await db.from('loinc_catalog').select('*').eq('code', code).maybeSingle();
+  if (error) throw new LisError(500, 'Gagal mengambil katalog LOINC.');
+  return data as LoincTest | null ?? undefined;
 }
 
-function evaluateAbnormalFlag(
-  value: number,
-  loinc: LoincTest
-): AbnormalFlag {
-  if (loinc.critical_low !== null && value <= loinc.critical_low) {
-    return 'critical_low';
+function generateValue(test: LoincTest, forceCritical: boolean) {
+  if (forceCritical) {
+    const threshold = test.critical_high ?? test.critical_low;
+    if (threshold === null) throw new LisError(422, 'Pemeriksaan ini tidak memiliki ambang nilai kritis.');
+    return threshold;
   }
-  if (loinc.critical_high !== null && value >= loinc.critical_high) {
-    return 'critical_high';
+  if (test.ref_low !== null && test.ref_high !== null) {
+    return test.ref_low / 2 + test.ref_high / 2;
   }
-  if (loinc.ref_low !== null && value < loinc.ref_low) {
-    return 'low';
-  }
-  if (loinc.ref_high !== null && value > loinc.ref_high) {
-    return 'high';
-  }
-  return 'normal';
+  return test.ref_low ?? test.ref_high ?? 10;
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as SimulateRequestBody;
-    const loincCode = body.loinc_code ?? '718-7';
+    const access = await authorizeLis(request);
+    const body = await readBody(request);
+    const orderId = asText(body.order_id);
+    const loincCode = asText(body.loinc_code);
+    const explicitValue = body.simulated_value;
+    if (
+      (body.order_id !== undefined && !orderId) ||
+      (body.loinc_code !== undefined && !loincCode) ||
+      (explicitValue !== undefined && (typeof explicitValue !== 'number' || !Number.isFinite(explicitValue))) ||
+      (body.force_critical !== undefined && typeof body.force_critical !== 'boolean') ||
+      (body.auto_commit !== undefined && typeof body.auto_commit !== 'boolean')
+    ) {
+      throw new LisError(400, 'order_id, loinc_code, simulated_value, force_critical, atau auto_commit tidak valid.');
+    }
+    const autoCommit = body.auto_commit === true;
+    if (autoCommit && !orderId) throw new LisError(400, 'order_id wajib untuk auto_commit.');
 
-    let loincTest: LoincTest | undefined = MOCK_LOINC_CATALOG.find(
-      (item) => item.code === loincCode
-    );
+    const order = orderId ? await findOrder(access.db, orderId) : undefined;
+    if (orderId && !order && isSupabaseConfigured) throw new LisError(404, 'Order tidak ditemukan.');
+    if (order && loincCode && order.loinc_code !== loincCode) {
+      throw new LisError(409, 'Kode LOINC tidak cocok dengan order.');
+    }
+    const code = loincCode ?? order?.loinc_code ?? '718-7';
+    const test = order?.loinc_test ?? await findTest(access.db, code);
+    if (!test) throw new LisError(404, `Kode LOINC ${code} tidak ditemukan di katalog.`);
 
-    if (isSupabaseConfigured) {
-      const { data } = await supabase
-        .from('loinc_catalog')
-        .select('*')
-        .eq('code', loincCode)
-        .maybeSingle();
-      if (data) {
-        loincTest = data as LoincTest;
-      }
+    const anatomical = test.pathology_type === 'anatomical';
+    if (anatomical && (explicitValue !== undefined || body.force_critical === true)) {
+      throw new LisError(422, 'Pemeriksaan PA ini tidak memiliki hasil numerik untuk simulasi.');
     }
 
-    if (!loincTest) {
-      return NextResponse.json(
-        { error: `Kode LOINC ${loincCode} tidak ditemukan di katalog.` },
-        { status: 404 }
-      );
-    }
-
-    let numericValue: number | null = null;
-    let abnormalFlag: AbnormalFlag = 'normal';
-    let resultString = '';
-
-    if (loincTest.pathology_type === 'clinical') {
-      const baseMid =
-        loincTest.ref_low !== null && loincTest.ref_high !== null
-          ? (loincTest.ref_low + loincTest.ref_high) / 2
-          : 10;
-
-      if (typeof body.simulated_value === 'number') {
-        numericValue = body.simulated_value;
-      } else if (body.force_critical) {
-        numericValue =
-          loincTest.critical_high !== null
-            ? Number((loincTest.critical_high * 1.25).toFixed(2))
-            : Number(((loincTest.critical_low ?? 5) * 0.8).toFixed(2));
-      } else {
-        numericValue = Number(baseMid.toFixed(2));
-      }
-
-      abnormalFlag = evaluateAbnormalFlag(numericValue, loincTest);
-      resultString = `${numericValue} ${loincTest.unit ?? ''}`.trim();
-    } else {
-      resultString = `Pemeriksaan ${loincTest.test_name} selesai diproses oleh LIS PA Simulator`;
-      abnormalFlag = body.force_critical ? 'high' : 'normal';
-    }
-
-    const reportId = `dr-sim-${crypto.randomUUID().slice(0, 8)}`;
+    const numericValue = anatomical ? null : explicitValue ?? generateValue(test, body.force_critical === true);
+    const ucumCode = numericValue === null ? undefined : catalogUcum(test);
+    const abnormalFlag = numericValue === null ? 'normal' : evaluateAbnormalFlag(numericValue, test);
+    const critical = abnormalFlag === 'critical_low' || abnormalFlag === 'critical_high';
+    const unit = test.unit ?? '';
+    const resultValue = numericValue === null
+      ? `Pemeriksaan ${test.test_name} selesai diproses oleh LIS PA Simulator`
+      : `${numericValue} ${test.unit ?? ''}`.trim();
     const now = new Date().toISOString();
-
-    const diagnosticReport: FHIRDiagnosticReport = {
-      resourceType: 'DiagnosticReport',
-      id: reportId,
-      basedOn: body.order_id
-        ? [{ reference: `ServiceRequest/${body.order_id}` }]
-        : [],
+    const codedTest = { coding: [{ system: LOINC, code: test.code, display: test.test_name }] };
+    const subject = order ? { reference: `Patient/${order.patient_id}` } : undefined;
+    const low = test.ref_low === null ? undefined : { value: test.ref_low, unit, system: UCUM, code: ucumCode };
+    const high = test.ref_high === null ? undefined : { value: test.ref_high, unit, system: UCUM, code: ucumCode };
+    const observation = {
+      resourceType: 'Observation',
+      id: 'result',
       status: 'preliminary',
-      category: [
-        {
-          coding: [
-            {
-              system: 'http://terminology.hl7.org/CodeSystem/v2-0074',
-              code: loincTest.pathology_type === 'anatomical' ? 'PAT' : 'LAB',
-              display:
-                loincTest.pathology_type === 'anatomical'
-                  ? 'Pathology'
-                  : 'Laboratory',
-            },
-          ],
-        },
-      ],
-      code: {
-        coding: [
-          {
-            system: 'http://loinc.org',
-            code: loincTest.code,
-            display: loincTest.test_name,
-          },
-        ],
-      },
-      subject: {
-        reference: 'Patient/simulated',
-      },
+      code: codedTest,
+      subject,
       effectiveDateTime: now,
-      issued: now,
-      performer: [
-        {
-          reference: 'Device/lis-analyzer-sim',
-          display: 'SIMRS Mock LIS Analyzer v1.0',
-        },
-      ],
-      conclusion:
-        abnormalFlag === 'critical_high' || abnormalFlag === 'critical_low'
-          ? `CRITICAL VALUE DETECTED (${abnormalFlag.toUpperCase()}): ${resultString}`
-          : `Simulated result: ${resultString}`,
+      valueString: numericValue === null ? resultValue : undefined,
+      valueQuantity: numericValue === null || !ucumCode
+        ? undefined
+        : { value: numericValue, unit, system: UCUM, code: ucumCode },
+      interpretation: numericValue === null ? undefined : [{
+        coding: [{ system: INTERPRETATION, code: interpretationCodes[abnormalFlag], display: abnormalFlag.replace('_', ' ') }],
+      }],
+      referenceRange: numericValue !== null && (low || high) ? [{ low, high }] : undefined,
+    } satisfies FHIRObservationSummary & {
+      subject?: FHIRDiagnosticReport['subject'];
+      effectiveDateTime: string;
+      valueQuantity?: NonNullable<FHIRObservationSummary['valueQuantity']> & { code: string };
     };
 
-    const audit = await recordAuditLog({
-      actorName: 'Mock LIS Analyzer',
-      actorRole: 'Interoperability System',
-      action: 'SIMULATE_ANALYZER_RUN',
-      resourceType: 'lab_results',
-      resourceId: reportId,
-      metadata: {
-        order_id: body.order_id ?? null,
-        loinc_code: loincTest.code,
-        result_value: resultString,
-        abnormal_flag: abnormalFlag,
-      },
-    });
-
-    return NextResponse.json({
-      simulated: true,
-      loinc_code: loincTest.code,
-      result_value: resultString,
+    const reportKey = autoCommit
+      ? createHash('sha256')
+        .update(JSON.stringify([order?.id ?? orderId, test.code, resultValue, numericValue, ucumCode, abnormalFlag]))
+        .digest('hex').slice(0, 56)
+      : crypto.randomUUID();
+    const diagnosticReport: Omit<FHIRDiagnosticReport, 'basedOn' | 'subject' | 'performer'> & {
+      basedOn?: FHIRDiagnosticReport['basedOn'];
+      subject?: FHIRDiagnosticReport['subject'];
+      performer: { display: string }[];
+    } = {
+      resourceType: 'DiagnosticReport',
+      id: `dr-sim-${reportKey}`,
+      basedOn: orderId ? [{ reference: `ServiceRequest/${order ? serviceRequestId(order) : orderId}` }] : undefined,
+      status: 'preliminary',
+      category: [{
+        coding: [{
+          system: 'http://terminology.hl7.org/CodeSystem/v2-0074',
+          code: anatomical ? 'PAT' : 'LAB',
+          display: anatomical ? 'Pathology' : 'Laboratory',
+        }],
+      }],
+      code: codedTest,
+      subject,
+      effectiveDateTime: now,
+      issued: now,
+      performer: [{ display: 'SIMRS Mock LIS Analyzer' }],
+      result: [{ reference: `#${observation.id}` }],
+      contained: [observation],
+      conclusion: critical
+        ? `CRITICAL VALUE DETECTED (${abnormalFlag.toUpperCase()}): ${resultValue}`
+        : `Simulated result: ${resultValue}`,
+    };
+    const result = await processResult(access, {
+      order_id: order?.id ?? orderId ?? '',
+      fhir_diagnostic_report_id: diagnosticReport.id,
+      result_value: resultValue,
       numeric_value: numericValue,
       abnormal_flag: abnormalFlag,
-      is_critical:
-        abnormalFlag === 'critical_high' || abnormalFlag === 'critical_low',
+      synoptic_data: null,
+      pathologist_notes: diagnosticReport.conclusion ?? null,
+    }, 'preliminary', { simulate: true, commit: autoCommit });
+
+    return NextResponse.json({
+      ...result,
+      simulated: true,
+      loinc_code: test.code,
+      result_value: resultValue,
+      numeric_value: numericValue,
+      abnormal_flag: abnormalFlag,
+      is_critical: critical,
       diagnosticReport,
-      audit: audit.log,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid JSON payload';
-    return NextResponse.json({ error: message }, { status: 400 });
+    }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return lisErrorResponse(error);
   }
 }
