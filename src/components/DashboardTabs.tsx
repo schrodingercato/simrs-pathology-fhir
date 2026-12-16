@@ -14,6 +14,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import { PracticeDashboard } from '@/components/PracticeDashboard';
 import { useUserRole } from '@/components/RoleProvider';
 import {
   buildSatusehatServiceRequest,
@@ -81,7 +82,7 @@ export function DashboardTabs({
   auditLogs,
   usingFallback,
 }: DashboardTabsProps) {
-  const { currentRole, identity } = useUserRole();
+  const { mode, currentRole, identity } = useUserRole();
   const [activeTab, setActiveTab] = useState<'orders' | 'audit'>('orders');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<LabOrder | null>(null);
@@ -212,6 +213,10 @@ export function DashboardTabs({
       setSyncingOrderId(null);
     }
   };
+
+  if (mode === 'practice') {
+    return <PracticeDashboard />;
+  }
 
   return (
     <div className="space-y-6">

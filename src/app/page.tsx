@@ -62,7 +62,9 @@ async function getDashboardData(): Promise<DashboardData> {
       };
     }
 
-    const rawOrders = (ordersRes.data as LabOrder[] | null) ?? [];
+    const rawOrders = ((ordersRes.data as Array<LabOrder & { workspace_owner?: string }> | null) ?? []).filter(
+      (o) => !o.workspace_owner || o.workspace_owner === 'simulation'
+    );
     if (rawOrders.length === 0) {
       return {
         orders: MOCK_LAB_ORDERS,

@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useSyncExternalStore } from 'react';
 import type { UserRole } from '@/types/simrs';
 
+export type WorkspaceMode = 'simulation' | 'practice';
+
 export interface RoleIdentity {
   role: UserRole;
   actorName: string;
@@ -30,14 +32,24 @@ export const ROLE_IDENTITIES: Record<UserRole, RoleIdentity> = {
 interface StoredSession {
   role: UserRole;
   actorName: string;
+  mode: WorkspaceMode;
+  accountEmail?: string;
+}
+
+interface LoginOptions {
+  mode?: WorkspaceMode;
+  email?: string;
 }
 
 interface RoleContextValue {
   hydrated: boolean;
   isAuthenticated: boolean;
+  mode: WorkspaceMode;
+  accountEmail: string | null;
+  workspaceOwner: string;
   currentRole: UserRole;
   identity: RoleIdentity;
-  login: (role: UserRole, customName?: string) => void;
+  login: (role: UserRole, customName?: string, options?: LoginOptions) => void;
   logout: () => void;
   setCurrentRole: (role: UserRole) => void;
 }
@@ -83,9 +95,15 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
   let parsedSession: StoredSession | null = null;
   if (rawSession) {
     try {
-      const candidate = JSON.parse(rawSession) as StoredSession;
+      const candidate = JSON.parse(rawSession) as Partial<StoredSession>;
       if (candidate.role && ROLE_IDENTITIES[candidate.role]) {
-        parsedSession = candidate;
+        parsedSession = {
+          role: candidate.role,
+          actorName:
+            candidate.actorName || ROLE_IDENTITIES[candidate.role].actorName,
+          mode: candidate.mode === 'practice' ? 'practice' : 'simulation',
+          accountEmail: candidate.accountEmail,
+        };
       }
     } catch {
       parsedSession = null;
@@ -93,6 +111,12 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
   }
 
   const isAuthenticated = Boolean(parsedSession);
+  const mode: WorkspaceMode = parsedSession?.mode ?? 'simulation';
+  const accountEmail = parsedSession?.accountEmail ?? null;
+  const workspaceOwner =
+    mode === 'practice' && accountEmail
+      ? `practice:${accountEmail}`
+      : 'simulation';
   const currentRole: UserRole = parsedSession?.role ?? 'Dokter Pengirim';
   const baseIdentity = ROLE_IDENTITIES[currentRole];
   const identity: RoleIdentity = {
@@ -113,9 +137,20 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const login = (role: UserRole, customName?: string) => {
+  const login = (
+    role: UserRole,
+    customName?: string,
+    options?: LoginOptions
+  ) => {
     const cleanName = customName?.trim() || ROLE_IDENTITIES[role].actorName;
-    writeSession({ role, actorName: cleanName });
+    const nextMode: WorkspaceMode = options?.mode ?? 'simulation';
+    const nextEmail = options?.email?.trim().toLowerCase() || undefined;
+    writeSession({
+      role,
+      actorName: cleanName,
+      mode: nextMode,
+      accountEmail: nextEmail,
+    });
   };
 
   const logout = () => {
@@ -123,7 +158,15 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setCurrentRole = (role: UserRole) => {
-    writeSession({ role, actorName: ROLE_IDENTITIES[role].actorName });
+    writeSession({
+      role,
+      actorName:
+        mode === 'practice'
+          ? identity.actorName
+          : ROLE_IDENTITIES[role].actorName,
+      mode,
+      accountEmail: accountEmail ?? undefined,
+    });
   };
 
   return (
@@ -131,6 +174,9 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
       value={{
         hydrated,
         isAuthenticated,
+        mode,
+        accountEmail,
+        workspaceOwner,
         currentRole,
         identity,
         login,

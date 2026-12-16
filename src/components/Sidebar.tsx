@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { LoginScreen } from '@/components/LoginScreen';
+import { HospitalStoryLanding } from '@/components/HospitalStoryLanding';
 import { useUserRole } from '@/components/RoleProvider';
 import type { UserRole } from '@/types/simrs';
 
@@ -51,6 +51,7 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
   const {
     hydrated,
     isAuthenticated,
+    mode,
     currentRole,
     identity,
     setCurrentRole,
@@ -67,7 +68,7 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
   }
 
   if (!isAuthenticated) {
-    return <LoginScreen />;
+    return <HospitalStoryLanding />;
   }
 
   const initials = identity.actorName
@@ -189,10 +190,10 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
           <button
             type="button"
             onClick={logout}
-            className="w-full h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink-2)] hover:bg-[var(--color-paper-2)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="w-full h-9 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink-2)] hover:bg-[var(--color-paper-2)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Keluar
+            Keluar / Intro 3D
           </button>
         </div>
       </aside>
@@ -211,6 +212,16 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
             </button>
             <span className="text-xs font-medium text-[var(--color-muted)]">
               {currentRole}
+            </span>
+            <span
+              className={cn(
+                'hidden sm:inline-flex items-center px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-semibold border',
+                mode === 'practice'
+                  ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--line-strong)]'
+                  : 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]'
+              )}
+            >
+              {mode === 'practice' ? 'Mode Praktik (Dari 0)' : 'Mode Simulasi'}
             </span>
           </div>
 
