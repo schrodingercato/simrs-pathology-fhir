@@ -1,555 +1,422 @@
 'use client';
 
-import React, { useState } from 'react';
-import Image from 'next/image';
-import { CheckCircle2, Printer, Send, User } from 'lucide-react';
-import { ReportQrCode } from '@/components/ReportQrCode';
-import { useUserRole } from '@/components/RoleProvider';
+import React, { useMemo, useState } from 'react';
 import {
-  MOCK_LAB_ORDERS,
-  MOCK_LAB_RESULTS,
-  MOCK_LOINC_CATALOG,
-  MOCK_PATIENTS,
-} from '@/lib/mock-data';
+  ClipboardPlus,
+  Database,
+  FileText,
+  History,
+  Loader2,
+  RefreshCw,
+  Save,
+} from 'lucide-react';
+import { useUserRole } from '@/components/RoleProvider';
 import { cn, formatDateTime } from '@/lib/utils';
+import { BatchOrderSuccess } from './_components/BatchOrderSuccess';
+import { CriticalAlertBanner } from './_components/CriticalAlertBanner';
+import { FhirPreview } from './_components/FhirPreview';
+import { OrderForm } from './_components/OrderForm';
+import { OrderSetPicker } from './_components/OrderSetPicker';
+import { OrderSuccess } from './_components/OrderSuccess';
+import { PatientCard } from './_components/PatientCard';
+import { ReportPreview } from './_components/ReportPreview';
+import { ResultHistory } from './_components/ResultHistory';
+import { StatsStrip } from './_components/StatsStrip';
+import { TatWatchlist } from './_components/TatWatchlist';
+import {
+  clearStoredDraft,
+  readStoredDraft,
+  useDraftAutosave,
+  type StoredDraft,
+} from './_hooks/useDraftAutosave';
+import { useDokterData } from './_hooks/useDokterData';
+import { submitLabOrder } from './_lib/data';
+import type { OrderSet } from './_lib/orderSets';
+import type { LabOrder, LoincTest, Patient } from '@/types/simrs';
+import type { CreatedOrderInfo, DataSource, DokterTab, OrderDraft } from './_lib/types';
 
-type DokterTab = 'workspace' | 'print';
-type PrintSample = 'clinical' | 'anatomical';
-
-function calculateAge(birthDate: string): number {
-  const dob = new Date(birthDate);
-  if (Number.isNaN(dob.getTime())) return 0;
-  const diff = Date.now() - dob.getTime();
-  return Math.floor(diff / (365.25 * 24 * 3600 * 1000));
+interface BatchResult {
+  setName: string;
+  created: CreatedOrderInfo[];
+  failed: string[];
 }
 
+function toCreatedInfo(
+  order: LabOrder,
+  patient: Patient,
+  test: LoincTest,
+  source: DataSource | undefined
+): CreatedOrderInfo {
+  return {
+    orderNumber: order.order_number,
+    fhirServiceRequestId: order.fhir_service_request_id ?? '-',
+    patientName: patient.full_name,
+    patientMrn: patient.mrn,
+    testName: test.test_name,
+    loincCode: test.code,
+    priority: order.priority,
+    source: source ?? 'mock-fallback',
+    createdAt: order.created_at ?? new Date().toISOString(),
+    specimenName: test.specimen_name,
+    snomedCode: test.snomed_specimen_code,
+  };
+}
+
+const INITIAL_DRAFT: OrderDraft = {
+  patient: null,
+  test: null,
+  priority: 'routine',
+  clinicalNotes: '',
+  diagnosisCode: '',
+};
+
 /**
- * SANDBOX ANGGOTA 1: PORTAL DOKTER PENGIRIM (src/app/dokter/)
+ * PORTAL DOKTER PENGIRIM (CPOE PATOLOGI) — Anggota 1
  * ----------------------------------------------------------------------------
- * Anggota 1 bebas mengembangkan komponen dan fitur di dalam `src/app/dokter/`.
+ * 1. Form Order CPOE (pasien & katalog LOINC dari Supabase / fallback mock)
+ * 2. Riwayat Hasil Lab (GET /api/orders + lab_results, badge critical value,
+ *    rincian synoptic_data PA, grafik tren PK)
+ * 3. Cetak Laporan Diagnostik resmi via window.print()
  */
 export default function DokterPortalPage() {
-  const { identity } = useUserRole();
-  const [activeTab, setActiveTab] = useState<DokterTab>('workspace');
-  const [printSample, setPrintSample] = useState<PrintSample>('clinical');
-  const [selectedPatientId, setSelectedPatientId] = useState(
-    MOCK_PATIENTS[0].id
-  );
-  const [selectedLoinc, setSelectedLoinc] = useState(MOCK_LOINC_CATALOG[0].code);
-  const [priority, setPriority] = useState<'routine' | 'urgent' | 'stat'>(
-    'routine'
-  );
-  const [notes, setNotes] = useState('');
+  const { identity, currentRole } = useUserRole();
+  const {
+    patients,
+    catalog,
+    orders,
+    source,
+    loading,
+    error,
+    lastSyncedAt,
+    refresh,
+    addLocalOrder,
+  } = useDokterData();
+
+  const [activeTab, setActiveTab] = useState<DokterTab>('order');
+  // Draf terakhir dari localStorage (null saat render server).
+  const [stored, setStored] = useState<StoredDraft | null>(readStoredDraft);
+  const [draft, setDraft] = useState<OrderDraft>(() => ({
+    ...INITIAL_DRAFT,
+    priority: stored?.priority ?? INITIAL_DRAFT.priority,
+    clinicalNotes: stored?.clinicalNotes ?? '',
+    diagnosisCode: stored?.diagnosisCode ?? '',
+  }));
   const [submitting, setSubmitting] = useState(false);
-  const [submitFeedback, setSubmitFeedback] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [created, setCreated] = useState<CreatedOrderInfo | null>(null);
+  const [batch, setBatch] = useState<BatchResult | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [printId, setPrintId] = useState<string | null>(null);
 
-  const selectedPatient =
-    MOCK_PATIENTS.find((p) => p.id === selectedPatientId) ?? MOCK_PATIENTS[0];
-  const selectedLoincObj =
-    MOCK_LOINC_CATALOG.find((item) => item.code === selectedLoinc) ??
-    MOCK_LOINC_CATALOG[0];
+  // Default pilihan: draf tersimpan, lalu pasien & pemeriksaan pertama.
+  const effectiveDraft: OrderDraft = useMemo(
+    () => ({
+      ...draft,
+      patient:
+        draft.patient ??
+        patients.find((p) => p.id === stored?.patientId) ??
+        patients[0] ??
+        null,
+      test:
+        draft.test ?? catalog.find((t) => t.code === stored?.testCode) ?? catalog[0] ?? null,
+    }),
+    [draft, patients, catalog, stored]
+  );
 
-  const handleSubmitOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { savedAt } = useDraftAutosave(effectiveDraft, !loading && patients.length > 0);
+
+  const resetDraft = () => {
+    clearStoredDraft();
+    setStored(null);
+    setDraft(INITIAL_DRAFT);
+  };
+
+  const handleSubmit = async () => {
+    const { patient, test } = effectiveDraft;
+    if (!patient || !test) return;
     setSubmitting(true);
-    setSubmitFeedback(null);
-    try {
-      const response = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          patient_id: selectedPatientId,
-          doctor_name: identity.actorName,
-          loinc_code: selectedLoinc,
-          clinical_notes: notes,
-          priority,
-        }),
-      });
-      const json = (await response.json()) as {
-        data?: { order_number?: string };
-        error?: string;
-      };
-      if (!response.ok) {
-        setSubmitFeedback(json.error ?? 'Gagal mengirim order.');
-      } else {
-        setSubmitFeedback(
-          `Order ${json.data?.order_number ?? ''} berhasil dikirim untuk ${selectedPatient.full_name}.`
-        );
-        setNotes('');
-      }
-    } catch {
-      setSubmitFeedback('Terjadi kesalahan jaringan saat mengirim order.');
-    } finally {
-      setSubmitting(false);
+    setSubmitError(null);
+    setCreated(null);
+    setBatch(null);
+
+    const notes = [
+      effectiveDraft.clinicalNotes.trim(),
+      effectiveDraft.diagnosisCode.trim()
+        ? `Dx kerja (ICD-10): ${effectiveDraft.diagnosisCode.trim()}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const response = await submitLabOrder({
+      patient_id: patient.id,
+      doctor_name: identity.actorName,
+      loinc_code: test.code,
+      clinical_notes: notes,
+      priority: effectiveDraft.priority,
+    });
+
+    setSubmitting(false);
+    if (!response.ok || !response.order) {
+      setSubmitError(response.error ?? 'Gagal mengirim order.');
+      return;
+    }
+
+    const order = response.order;
+    setCreated(toCreatedInfo(order, patient, test, response.source));
+    setDraft((prev) => ({ ...prev, clinicalNotes: '', diagnosisCode: '' }));
+
+    if (response.source === 'supabase') {
+      refresh();
+    } else {
+      addLocalOrder(order);
     }
   };
 
+  /** Mengirim seluruh pemeriksaan dalam satu paket secara berurutan. */
+  const handleSubmitSet = async (set: OrderSet, tests: LoincTest[]) => {
+    const patient = effectiveDraft.patient;
+    if (!patient || tests.length === 0) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    setCreated(null);
+    setBatch(null);
+
+    const notes = effectiveDraft.clinicalNotes.trim() || set.defaultNotes;
+    const createdList: CreatedOrderInfo[] = [];
+    const failed: string[] = [];
+    let anySupabase = false;
+
+    for (const test of tests) {
+      const response = await submitLabOrder({
+        patient_id: patient.id,
+        doctor_name: identity.actorName,
+        loinc_code: test.code,
+        clinical_notes: `[${set.name}] ${notes}`,
+        priority: set.suggestedPriority,
+      });
+      if (response.ok && response.order) {
+        createdList.push(toCreatedInfo(response.order, patient, test, response.source));
+        if (response.source === 'supabase') anySupabase = true;
+        else addLocalOrder(response.order);
+      } else {
+        failed.push(`${test.code} (${response.error ?? 'gagal'})`);
+      }
+    }
+
+    setSubmitting(false);
+    setBatch({ setName: set.name, created: createdList, failed });
+    if (anySupabase) refresh();
+  };
+
+  const openOrder = (orderId: string) => {
+    setActiveTab('history');
+    setExpandedId(orderId);
+    window.setTimeout(() => {
+      document
+        .getElementById(`order-${orderId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
+  const openPrint = (orderId: string) => {
+    setPrintId(orderId);
+    setActiveTab('print');
+  };
+
+  const tabs: Array<{ key: DokterTab; label: string; icon: typeof History; count?: number }> = [
+    { key: 'order', label: 'Order Baru', icon: ClipboardPlus },
+    { key: 'history', label: 'Riwayat Hasil', icon: History, count: orders.length },
+    {
+      key: 'print',
+      label: 'Cetak Laporan',
+      icon: FileText,
+      count: orders.filter((o) => o.result).length,
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 no-print">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 no-print">
         <div>
-          <h1 className="text-2xl font-bold text-[var(--color-ink)]">
-            Portal Dokter Pengirim
-          </h1>
+          <h1 className="text-2xl font-bold text-[var(--color-ink)]">Portal Dokter Pengirim</h1>
           <p className="text-sm text-[var(--color-muted)] mt-1">
-            Buat permintaan pemeriksaan patologi dan tinjau hasil pasien.
+            CPOE Patologi Klinik &amp; Anatomi — {identity.actorName} · {identity.department}
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold',
+                source === 'supabase'
+                  ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border-[var(--color-accent-border)]'
+                  : 'bg-[var(--color-warn-soft)] text-[var(--color-warn)] border-[var(--color-warn-rule)]'
+              )}
+            >
+              <Database className="h-3 w-3" />
+              {source === 'supabase' ? 'Terhubung Supabase' : 'Mode Demo (data fallback)'}
+            </span>
+            {lastSyncedAt && (
+              <span className="text-[var(--color-muted)]">
+                Sinkron terakhir {formatDateTime(lastSyncedAt)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={loading}
+              className="inline-flex items-center gap-1 text-[var(--color-accent)] font-semibold hover:underline cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
+              Muat ulang
+            </button>
+          </div>
         </div>
 
-        <div className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('workspace')}
-            className={cn(
-              'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-              activeTab === 'workspace'
-                ? 'bg-[var(--color-accent)] text-white'
-                : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            )}
-          >
-            Order &amp; Riwayat
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('print')}
-            className={cn(
-              'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-              activeTab === 'print'
-                ? 'bg-[var(--color-accent)] text-white'
-                : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            )}
-          >
-            Cetak Laporan
-          </button>
+        <div
+          role="tablist"
+          className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] p-1 self-start lg:self-auto"
+        >
+          {tabs.map(({ key, label, icon: Icon, count }) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === key}
+              onClick={() => setActiveTab(key)}
+              className={cn(
+                'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5',
+                activeTab === key
+                  ? 'bg-[var(--color-accent)] text-white'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+              {count !== undefined && (
+                <span
+                  className={cn(
+                    'px-1.5 rounded-full text-[10px] tabular-nums',
+                    activeTab === key ? 'bg-white/20' : 'bg-[var(--color-paper-2)]'
+                  )}
+                >
+                  {count}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
       </div>
 
-      {activeTab === 'workspace' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Kolom Kiri (60% / 7 cols): Form Order CPOE */}
-          <form
-            onSubmit={handleSubmitOrder}
-            className="lg:col-span-7 card-elevated p-6 space-y-5"
-          >
-            <div className="border-b border-[var(--color-rule)] pb-3.5">
-              <h2 className="text-base font-bold text-[var(--color-ink)]">
-                Buat Order Pemeriksaan
-              </h2>
-              <p className="text-xs text-[var(--color-muted)] mt-0.5">
-                Lengkapi data klinis sebelum mengirim permintaan ke laboratorium.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Pasien
-                </label>
-                <select
-                  value={selectedPatientId}
-                  onChange={(e) => setSelectedPatientId(e.target.value)}
-                  className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
-                >
-                  {MOCK_PATIENTS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.mrn} — {p.full_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Prioritas Klinis
-                </label>
-                <select
-                  value={priority}
-                  onChange={(e) =>
-                    setPriority(e.target.value as 'routine' | 'urgent' | 'stat')
-                  }
-                  className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
-                >
-                  <option value="routine">Routine (SLA 4 jam)</option>
-                  <option value="urgent">Urgent (SLA 2 jam)</option>
-                  <option value="stat">STAT / Cito (SLA 60 mnt)</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Jenis Pemeriksaan (LOINC)
-              </label>
-              <select
-                value={selectedLoinc}
-                onChange={(e) => setSelectedLoinc(e.target.value)}
-                className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
-              >
-                {MOCK_LOINC_CATALOG.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.code} — {item.test_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Catatan &amp; Indikasi Klinis
-              </label>
-              <textarea
-                rows={4}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Tuliskan diagnosis kerja, gejala utama, atau lokasi jaringan biopsi..."
-                className="w-full rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 py-2.5 text-sm text-[var(--color-ink)]"
-              />
-            </div>
-
-            {submitFeedback && (
-              <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-accent)] bg-[var(--color-accent-soft)] border border-[var(--color-accent-border)] px-3.5 py-2.5 rounded-[var(--radius-control)]">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{submitFeedback}</span>
-              </div>
-            )}
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="h-10 px-5 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Send className="h-4 w-4" />
-                {submitting ? 'Mengirim...' : 'Kirim Order'}
-              </button>
-            </div>
-          </form>
-
-          {/* Kolom Kanan (40% / 5 cols): Identitas Pasien & Riwayat Terbaru */}
-          <div className="lg:col-span-5 space-y-5">
-            <div className="card-elevated p-5 space-y-4">
-              <div className="flex items-center gap-3 border-b border-[var(--color-rule)] pb-3">
-                <div className="h-9 w-9 rounded-full bg-[var(--color-paper-2)] text-[var(--color-ink-2)] flex items-center justify-center shrink-0">
-                  <User className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-[var(--color-ink)]">
-                    Identitas Pasien Aktif
-                  </h2>
-                  <p className="text-xs font-mono text-[var(--color-muted)]">
-                    {selectedPatient.mrn}
-                  </p>
-                </div>
-              </div>
-
-              <dl className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <dt className="text-[var(--color-muted)]">Nama lengkap</dt>
-                  <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
-                    {selectedPatient.full_name}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--color-muted)]">Usia / JK</dt>
-                  <dd className="font-medium text-[var(--color-ink)] mt-0.5">
-                    {calculateAge(selectedPatient.birth_date)} th (
-                    {selectedPatient.gender === 'male' ? 'Laki-laki' : 'Perempuan'}
-                    )
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--color-muted)]">Golongan darah</dt>
-                  <dd className="font-mono font-semibold text-[var(--color-ink)] mt-0.5">
-                    {selectedPatient.blood_type ?? '-'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--color-muted)]">Spesimen tes</dt>
-                  <dd className="font-medium text-[var(--color-ink)] mt-0.5">
-                    {selectedLoincObj.specimen_name}
-                  </dd>
-                </div>
-              </dl>
-
-              <div className="rounded-[var(--radius-control)] bg-[var(--color-paper)] border border-[var(--color-rule)] px-3 py-2 text-xs text-[var(--color-muted)] flex items-center justify-between">
-                <span>Kode Spesimen SNOMED CT</span>
-                <span className="font-mono font-semibold text-[var(--color-ink)]">
-                  {selectedLoincObj.snomed_specimen_code}
-                </span>
-              </div>
-            </div>
-
-            <div className="card-elevated overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[var(--color-rule)]">
-                <h2 className="text-sm font-bold text-[var(--color-ink)]">
-                  Riwayat Order Terbaru
-                </h2>
-              </div>
-              <div className="divide-y divide-[var(--color-rule)]">
-                {MOCK_LAB_ORDERS.map((order) => {
-                  const result = MOCK_LAB_RESULTS.find(
-                    (r) => r.order_id === order.id
-                  );
-                  const isCritical =
-                    result?.abnormal_flag === 'critical_high' ||
-                    result?.abnormal_flag === 'critical_low';
-
-                  return (
-                    <div
-                      key={order.id}
-                      className="px-5 py-3.5 flex items-start justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[var(--color-ink)] truncate">
-                          {order.patient?.full_name}
-                        </p>
-                        <p className="text-xs text-[var(--color-muted)] truncate mt-0.5">
-                          {order.loinc_test?.test_name}
-                        </p>
-                        <p className="text-[11px] text-[var(--color-muted)] mt-0.5">
-                          {formatDateTime(order.created_at)}
-                        </p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <span
-                          className={cn(
-                            'inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border',
-                            isCritical
-                              ? 'bg-[var(--color-critical-soft)] text-[var(--color-critical)] border-[var(--color-critical-rule)]'
-                              : 'bg-[var(--color-paper)] text-[var(--color-ink-2)] border-[var(--color-rule)]'
-                          )}
-                        >
-                          {isCritical
-                            ? 'Critical Value'
-                            : result
-                              ? 'Selesai'
-                              : order.status.replace('_', ' ')}
-                        </span>
-                        {result && (
-                          <p className="text-xs font-mono font-semibold text-[var(--color-ink)] mt-1 tabular-nums">
-                            {result.result_value}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+      {error && (
+        <div className="no-print text-xs text-[var(--color-critical)] bg-[var(--color-critical-soft)] border border-[var(--color-critical-rule)] px-3.5 py-2.5 rounded-[var(--radius-control)]">
+          Gagal memuat data: {error}
         </div>
       )}
 
-      {activeTab === 'print' && (
-        <div className="space-y-4 max-w-3xl">
-          <div className="no-print flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] p-1">
-              <button
-                type="button"
-                onClick={() => setPrintSample('clinical')}
-                className={cn(
-                  'px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer',
-                  printSample === 'clinical'
-                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                    : 'text-[var(--color-muted)]'
-                )}
-              >
-                Contoh Patologi Klinik
-              </button>
-              <button
-                type="button"
-                onClick={() => setPrintSample('anatomical')}
-                className={cn(
-                  'px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer',
-                  printSample === 'anatomical'
-                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                    : 'text-[var(--color-muted)]'
-                )}
-              >
-                Contoh Patologi Anatomi (Slide H&amp;E)
-              </button>
-            </div>
+      <div className="no-print space-y-4">
+        <StatsStrip orders={orders} actorName={identity.actorName} loading={loading} />
+        <CriticalAlertBanner
+          orders={orders}
+          onOpen={openOrder}
+          actorName={identity.actorName}
+          actorRole={currentRole}
+        />
+      </div>
 
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="h-9 px-4 rounded-[var(--radius-control)] bg-[var(--color-ink)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Cetak / Simpan PDF
-            </button>
-          </div>
-
-          <div className="relative card-elevated p-6 sm:p-8 pl-8 sm:pl-10 space-y-6 bg-white overflow-hidden">
-            {/* Aksen garis kop surat medis (mengikuti template kop-rs) */}
-            <div
-              aria-hidden="true"
-              className="absolute inset-y-0 left-0 w-1.5 bg-[var(--color-accent)]"
-            />
-            <div
-              aria-hidden="true"
-              className="absolute inset-y-0 left-2.5 w-px bg-[var(--color-accent)]/40"
-            />
-
-            {/* Kop Surat Resmi RS */}
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-[var(--color-accent)] pb-4">
-              <div className="flex items-start gap-3.5">
-                <div className="h-14 w-14 rounded-lg border border-[var(--color-rule)] bg-white overflow-hidden flex items-center justify-center shrink-0">
-                  <Image
-                    src="/images/logo-rs.jpg"
-                    alt="Logo RS Pendidikan SIMRS Patologi"
-                    width={56}
-                    height={56}
-                    className="object-contain p-1"
-                  />
-                </div>
-                <div>
-                  <p className="text-base font-bold text-[var(--color-ink)] leading-tight">
-                    RS PENDIDIKAN SIMRS PATOLOGI
-                  </p>
-                  <p className="text-xs font-semibold text-[var(--color-accent)] mt-0.5">
-                    Departemen Patologi &amp; Laboratorium Diagnostik
-                  </p>
-                  <p className="text-[11px] text-[var(--color-muted)] mt-1">
-                    Jl. Kesehatan No. 45, Jakarta • ISO 15189 • KARS Accredited
-                  </p>
-                </div>
-              </div>
-
-              <div className="sm:text-right text-xs">
-                <p className="font-bold text-[var(--color-accent)]">
-                  LAPORAN DIAGNOSTIK PATOLOGI
-                </p>
-                <p className="font-mono font-semibold text-[var(--color-ink)] mt-1">
-                  {printSample === 'clinical'
-                    ? 'ORD-PAT-2026-0001'
-                    : 'ORD-PAT-2026-0002'}
-                </p>
-                <p className="font-mono text-[var(--color-muted)]">
-                  {printSample === 'clinical' ? 'RM-2026-001' : 'RM-2026-002'}
-                </p>
-              </div>
-            </div>
-
-            {printSample === 'clinical' ? (
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                <div>
-                  <dt className="text-xs text-[var(--color-muted)]">Pasien</dt>
-                  <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
-                    Budi Santoso (RM-2026-001)
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--color-muted)]">
-                    Dokter pengirim
-                  </dt>
-                  <dd className="text-[var(--color-ink)] mt-0.5">
-                    dr. Aditya Pratama, Sp.JP
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--color-muted)]">
-                    Pemeriksaan (LOINC 10839-9)
-                  </dt>
-                  <dd className="text-[var(--color-ink)] mt-0.5">
-                    Troponin I.cardiac (Serum SST)
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--color-muted)]">
-                    Hasil &amp; Nilai Rujukan (0.00 - 0.04 ng/mL)
-                  </dt>
-                  <dd className="font-mono font-bold text-[var(--color-critical)] mt-0.5">
-                    1.85 ng/mL (CRITICAL HIGH)
-                  </dd>
-                </div>
-              </dl>
-            ) : (
-              <div className="space-y-4">
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <dt className="text-xs text-[var(--color-muted)]">Pasien</dt>
-                    <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
-                      Siti Aminah Wijaya (RM-2026-002)
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-[var(--color-muted)]">
-                      Pemeriksaan (LOINC 22637-3)
-                    </dt>
-                    <dd className="text-[var(--color-ink)] mt-0.5">
-                      Biopsi Jaringan Payudara (Histopatologi)
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-xs text-[var(--color-muted)]">
-                      Kesimpulan Sinoptik
-                    </dt>
-                    <dd className="font-semibold text-[var(--color-ink)] mt-0.5">
-                      Invasive Carcinoma of No Special Type (NST) — Nottingham Grade 2 (Score 6/9), ukuran 2.4 cm. Rekomendasi panel IHK: ER, PR, HER2, Ki-67.
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-[var(--color-ink-2)]">
-                    Dokumentasi Mikroskopis (Pulasan H&amp;E)
-                  </p>
-                  <div className="relative h-52 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
-                    <Image
-                      src="/images/histopathology-breast.jpg"
-                      alt="Dokumentasi mikroskopis histopatologi payudara"
-                      fill
-                      sizes="(max-width: 768px) 100vw, 680px"
-                      className="object-cover"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Footer Verifikasi QR + Stempel Resmi + Penandatangan */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 border-t border-[var(--color-rule)] pt-5">
-              <div className="flex items-center gap-3">
-                <ReportQrCode
-                  value={`SIMRS-VERIFIED:${
-                    printSample === 'clinical'
-                      ? 'ORD-PAT-2026-0001'
-                      : 'ORD-PAT-2026-0002'
-                  }`}
-                />
-                <div className="text-xs text-[var(--color-muted)]">
-                  <p className="font-semibold text-[var(--color-ink)]">
-                    Verifikasi Elektronik Sah
-                  </p>
-                  <p>Pindai QR untuk validasi FHIR DiagnosticReport</p>
-                  <p className="text-[10px] mt-1">
-                    KARS Accredited • Confidential Medical Report
-                  </p>
-                </div>
-              </div>
-
-              <div className="relative flex items-center gap-4 sm:justify-end">
-                <Image
-                  src="/images/stempel-patologi.jpg"
-                  alt="Stempel Resmi Laboratorium Patologi"
-                  width={92}
-                  height={92}
-                  className="object-contain mix-blend-multiply opacity-85 -rotate-6 select-none"
-                />
-                <div className="text-right text-xs">
-                  <p className="text-[var(--color-muted)]">Penanggung Jawab</p>
-                  <p className="font-bold text-[var(--color-ink)] mt-7">
-                    dr. Maya Indriani, Sp.PK
-                  </p>
-                  <p className="text-[var(--color-muted)]">
-                    Dokter Spesialis Patologi
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+      {loading && orders.length === 0 ? (
+        <div className="card-elevated p-10 flex items-center justify-center gap-2 text-sm text-[var(--color-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Memuat data pasien, katalog LOINC, dan riwayat order...
         </div>
+      ) : (
+        <>
+          {activeTab === 'order' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 space-y-4">
+                {batch && (
+                  <BatchOrderSuccess
+                    setName={batch.setName}
+                    created={batch.created}
+                    failed={batch.failed}
+                    onDismiss={() => setBatch(null)}
+                    onViewHistory={() => setActiveTab('history')}
+                  />
+                )}
+                {created && (
+                  <OrderSuccess
+                    info={created}
+                    onDismiss={() => setCreated(null)}
+                    onViewHistory={() => setActiveTab('history')}
+                  />
+                )}
+                <OrderForm
+                  patients={patients}
+                  catalog={catalog}
+                  orders={orders}
+                  draft={effectiveDraft}
+                  onDraftChange={setDraft}
+                  onSubmit={handleSubmit}
+                  submitting={submitting}
+                  errorMessage={submitError}
+                />
+                <div className="flex items-center justify-between text-[11px] text-[var(--color-muted)] px-1">
+                  <span className="inline-flex items-center gap-1">
+                    <Save className="h-3 w-3" />
+                    {savedAt
+                      ? `Draf tersimpan otomatis ${formatDateTime(savedAt)}`
+                      : 'Draf akan tersimpan otomatis'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetDraft}
+                    className="font-semibold text-[var(--color-accent)] hover:underline cursor-pointer"
+                  >
+                    Kosongkan draf
+                  </button>
+                </div>
+              </div>
+              <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-4">
+                <PatientCard
+                  patient={effectiveDraft.patient}
+                  test={effectiveDraft.test}
+                  orders={orders}
+                />
+                <OrderSetPicker
+                  patient={effectiveDraft.patient}
+                  catalog={catalog}
+                  submitting={submitting}
+                  onSubmitSet={handleSubmitSet}
+                />
+                <FhirPreview draft={effectiveDraft} doctorName={identity.actorName} />
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'history' && (
+            <div className="space-y-4">
+              <TatWatchlist orders={orders} onOpen={openOrder} />
+              <ResultHistory
+                orders={orders}
+                expandedId={expandedId}
+                onExpand={setExpandedId}
+                onPrint={openPrint}
+                actorName={identity.actorName}
+                actorRole={currentRole}
+              />
+            </div>
+          )}
+
+          {activeTab === 'print' && (
+            <ReportPreview
+              orders={orders}
+              selectedId={printId}
+              onSelect={setPrintId}
+              actorName={identity.actorName}
+              actorRole={currentRole}
+            />
+          )}
+        </>
       )}
     </div>
   );
