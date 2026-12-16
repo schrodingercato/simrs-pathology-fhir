@@ -1,319 +1,381 @@
 'use client';
 
-import React, { useState } from 'react';
-import Image from 'next/image';
-import { CheckCircle2, Printer } from 'lucide-react';
-import { useUserRole } from '@/components/RoleProvider';
-import { SpecimenBarcode } from '@/components/SpecimenBarcode';
-import { MOCK_LAB_ORDERS, MOCK_SPECIMENS } from '@/lib/mock-data';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  FlaskConical,
+  RefreshCw,
+  TestTube2,
+} from 'lucide-react';
+import {
+  MOCK_LAB_ORDERS,
+  MOCK_LAB_RESULTS,
+  MOCK_SPECIMENS,
+} from '@/lib/mock-data';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
+import type {
+  LabOrder,
+  LabResult,
+  OrderStatus,
+  Specimen,
+} from '@/types/simrs';
+import { ResultEntryTab } from './components/ResultEntryTab';
+import { SignOffTab } from './components/SignOffTab';
+import { SpecimenTab } from './components/SpecimenTab';
 
 type LabTab = 'specimen' | 'entry' | 'signoff';
+
+interface FeedbackState {
+  type: 'success' | 'error';
+  message: string;
+}
 
 /**
  * SANDBOX ANGGOTA 2: WORKBENCH LABORATORIUM & PATOLOGI (src/app/lab/)
  * ----------------------------------------------------------------------------
- * Anggota 2 bebas mengembangkan komponen dan fitur di dalam `src/app/lab/`.
+ * Mengelola alur Pre-Analitik (Validasi Barcode Spesimen), Analitik (Input
+ * Hasil PK + Simulator Analyzer & Synoptic PA), dan Pasca-Analitik (Sign-Off
+ * Dokter Spesialis Patologi).
  */
 export default function LabWorkbenchPage() {
-  const { currentRole, identity } = useUserRole();
   const [activeTab, setActiveTab] = useState<LabTab>('specimen');
-  const [barcodeInput, setBarcodeInput] = useState('SPEC-2026-0002');
-  const [specimenStatus, setSpecimenStatus] = useState<
-    'acceptable' | 'hemolyzed' | 'insufficient' | 'rejected'
-  >('acceptable');
-  const [numericResult, setNumericResult] = useState('13.4');
-  const [synopticGrade, setSynopticGrade] = useState('Grade 2 (Score 6/9)');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [orders, setOrders] = useState<LabOrder[]>(MOCK_LAB_ORDERS);
+  const [specimens, setSpecimens] = useState<Specimen[]>(MOCK_SPECIMENS);
+  const [results, setResults] = useState<LabResult[]>(MOCK_LAB_RESULTS);
+  const [usingFallback, setUsingFallback] = useState<boolean>(
+    !isSupabaseConfigured
+  );
+  const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
+  const [refreshing, setRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
-  const canSignOff = currentRole === 'Dokter Spesialis Patologi';
+  const fetchWorkbenchSnapshot = useCallback(async () => {
+    const [ordersRes, specimensRes, resultsRes] = await Promise.all([
+      fetch('/api/orders', { cache: 'no-store' }),
+      fetch('/api/orders/specimens', { cache: 'no-store' }),
+      supabase.from('lab_results').select('*'),
+    ]);
+
+    const ordersJson = (await ordersRes.json()) as { data?: LabOrder[] };
+    const specimensJson = (await specimensRes.json()) as {
+      data?: Specimen[];
+    };
+
+    const fetchedOrders = ordersJson.data ?? [];
+    if (!ordersRes.ok || fetchedOrders.length === 0 || resultsRes.error) {
+      return {
+        orders: MOCK_LAB_ORDERS,
+        specimens: MOCK_SPECIMENS,
+        results: MOCK_LAB_RESULTS,
+        usingFallback: true,
+      };
+    }
+
+    return {
+      orders: fetchedOrders,
+      specimens: specimensJson.data ?? [],
+      results: (resultsRes.data as LabResult[] | null) ?? [],
+      usingFallback: false,
+    };
+  }, []);
+
+  const handleManualRefresh = async () => {
+    if (!isSupabaseConfigured) {
+      setFeedback({
+        type: 'success',
+        message: 'Menampilkan data simulasi (Supabase belum dikonfigurasi).',
+      });
+      return;
+    }
+
+    setRefreshing(true);
+    try {
+      const snapshot = await fetchWorkbenchSnapshot();
+      setOrders(snapshot.orders);
+      setSpecimens(snapshot.specimens);
+      setResults(snapshot.results);
+      setUsingFallback(snapshot.usingFallback);
+      setFeedback({
+        type: 'success',
+        message: snapshot.usingFallback
+          ? 'Data fallback dimuat ulang (tabel Supabase kosong atau belum tersedia).'
+          : 'Data antrean dan hasil laboratorium berhasil dimuat ulang.',
+      });
+    } catch {
+      setOrders(MOCK_LAB_ORDERS);
+      setSpecimens(MOCK_SPECIMENS);
+      setResults(MOCK_LAB_RESULTS);
+      setUsingFallback(true);
+      setFeedback({
+        type: 'error',
+        message: 'Gagal memuat ulang dari Supabase, menampilkan data fallback.',
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    let cancelled = false;
+    fetchWorkbenchSnapshot()
+      .then((snapshot) => {
+        if (cancelled) return;
+        setOrders(snapshot.orders);
+        setSpecimens(snapshot.specimens);
+        setResults(snapshot.results);
+        setUsingFallback(snapshot.usingFallback);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setOrders(MOCK_LAB_ORDERS);
+        setSpecimens(MOCK_SPECIMENS);
+        setResults(MOCK_LAB_RESULTS);
+        setUsingFallback(true);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchWorkbenchSnapshot]);
+
+  const handleNotify = useCallback(
+    (type: 'success' | 'error', message: string) => {
+      setFeedback({ type, message });
+    },
+    []
+  );
+
+  const handleSpecimenRecorded = useCallback(
+    (specimen: Specimen, nextOrderStatus: OrderStatus) => {
+      setSpecimens((prev) => {
+        const idx = prev.findIndex(
+          (item) =>
+            item.id === specimen.id || item.barcode === specimen.barcode
+        );
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = specimen;
+          return copy;
+        }
+        return [specimen, ...prev];
+      });
+
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === specimen.order_id
+            ? { ...order, status: nextOrderStatus }
+            : order
+        )
+      );
+    },
+    []
+  );
+
+  const handleResultSaved = useCallback(
+    (savedResult: LabResult, nextOrderStatus?: OrderStatus) => {
+      setResults((prev) => {
+        const idx = prev.findIndex(
+          (item) =>
+            item.id === savedResult.id || item.order_id === savedResult.order_id
+        );
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = savedResult;
+          return copy;
+        }
+        return [savedResult, ...prev];
+      });
+
+      if (nextOrderStatus) {
+        setOrders((prev) =>
+          prev.map((order) =>
+            order.id === savedResult.order_id
+              ? { ...order, status: nextOrderStatus }
+              : order
+          )
+        );
+      }
+    },
+    []
+  );
+
+  const handleOrderFinalized = useCallback(
+    (orderId: string, updatedResult: LabResult) => {
+      setResults((prev) =>
+        prev.map((item) =>
+          item.id === updatedResult.id || item.order_id === orderId
+            ? updatedResult
+            : item
+        )
+      );
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === orderId ? { ...order, status: 'final' } : order
+        )
+      );
+    },
+    []
+  );
+
+  const counts = useMemo(() => {
+    const preAnalytic = orders.filter(
+      (o) => o.status === 'ordered' || o.status === 'specimen_collected'
+    ).length;
+    const analytic = orders.filter((o) => o.status !== 'rejected').length;
+    const readySignOff = orders.filter(
+      (o) =>
+        o.status !== 'final' &&
+        o.status !== 'rejected' &&
+        results.some((r) => r.order_id === o.id)
+    ).length;
+    return { preAnalytic, analytic, readySignOff };
+  }, [orders, results]);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 no-print">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-ink)]">
-            Workbench Laboratorium
+            Workbench Laboratorium &amp; Patologi
           </h1>
           <p className="text-sm text-[var(--color-muted)] mt-1">
-            Validasi spesimen pre-analitik, pencatatan hasil pemeriksaan, dan otorisasi akhir.
+            Validasi spesimen pre-analitik, input hasil PK &amp; sinoptik PA, serta sign-off dokter spesialis patologi.
           </p>
         </div>
 
-        <div className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] p-1">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('specimen')}
+              className={cn(
+                'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                activeTab === 'specimen'
+                  ? 'bg-[var(--color-accent)] text-white'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              )}
+            >
+              <TestTube2 className="h-3.5 w-3.5" />
+              <span>Spesimen ({counts.preAnalytic})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('entry')}
+              className={cn(
+                'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                activeTab === 'entry'
+                  ? 'bg-[var(--color-accent)] text-white'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              )}
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              <span>Input Hasil ({counts.analytic})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('signoff')}
+              className={cn(
+                'px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                activeTab === 'signoff'
+                  ? 'bg-[var(--color-accent)] text-white'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+              )}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              <span>Sign-Off Patolog ({counts.readySignOff})</span>
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setActiveTab('specimen')}
-            className={cn(
-              'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-              activeTab === 'specimen'
-                ? 'bg-[var(--color-accent)] text-white'
-                : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            )}
+            disabled={refreshing}
+            onClick={handleManualRefresh}
+            className="h-9 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] hover:bg-[var(--color-paper-2)] text-xs font-semibold text-[var(--color-ink-2)] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
           >
-            Spesimen
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('entry')}
-            className={cn(
-              'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-              activeTab === 'entry'
-                ? 'bg-[var(--color-accent)] text-white'
-                : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            )}
-          >
-            Input Hasil
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('signoff')}
-            className={cn(
-              'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-              activeTab === 'signoff'
-                ? 'bg-[var(--color-accent)] text-white'
-                : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-            )}
-          >
-            Sign-Off Patolog
+            <RefreshCw
+              className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')}
+            />
+            <span>Muat Ulang</span>
           </button>
         </div>
       </div>
 
+      {usingFallback && (
+        <div className="no-print rounded-[var(--radius-control)] border border-[var(--color-warn-rule)] bg-[var(--color-warn-soft)] px-4 py-2.5 text-xs text-[var(--color-warn)]">
+          Mode simulasi aktif (menggunakan data fallback lokal karena Supabase belum terhubung atau tabel masih kosong).
+        </div>
+      )}
+
       {feedback && (
-        <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-accent)] bg-[var(--color-accent-soft)] border border-[var(--color-accent-border)] px-4 py-3 rounded-[var(--radius-control)]">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
-      {activeTab === 'specimen' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-6 card-elevated p-6 space-y-4">
-            <h2 className="text-base font-bold text-[var(--color-ink)]">
-              Penerimaan Barcode Spesimen
-            </h2>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Barcode
-              </label>
-              <input
-                type="text"
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-                className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] px-3 text-sm font-mono"
-              />
-            </div>
-
-            {/* Pratinjau Stiker Barcode Tabung */}
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--color-muted)]">
-                  Pratinjau Label Tabung Spesimen
-                </span>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="no-print text-xs font-semibold text-[var(--color-accent)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Cetak label
-                </button>
-              </div>
-              <SpecimenBarcode
-                code={barcodeInput || 'SPEC-2026-0000'}
-                snomedCode="122575003"
-                subtitle="Instalasi Patologi • Pre-Analitik"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Kondisi Spesimen
-              </label>
-              <select
-                value={specimenStatus}
-                onChange={(e) =>
-                  setSpecimenStatus(
-                    e.target.value as
-                      | 'acceptable'
-                      | 'hemolyzed'
-                      | 'insufficient'
-                      | 'rejected'
-                  )
-                }
-                className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] px-3 text-sm"
-              >
-                <option value="acceptable">Layak periksa (Acceptable)</option>
-                <option value="hemolyzed">Lisis (Hemolyzed)</option>
-                <option value="insufficient">Volume kurang</option>
-                <option value="rejected">Ditolak</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                setFeedback(
-                  `Barcode ${barcodeInput} dicatat sebagai "${specimenStatus}" oleh ${identity.actorName}.`
-                )
-              }
-              className="w-full h-10 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold transition-colors cursor-pointer"
-            >
-              Simpan Validasi Spesimen
-            </button>
-          </div>
-
-          <div className="lg:col-span-6 card-elevated overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[var(--color-rule)]">
-              <h2 className="text-sm font-bold text-[var(--color-ink)]">
-                Spesimen Terdaftar
-              </h2>
-            </div>
-            <div className="divide-y divide-[var(--color-rule)]">
-              {MOCK_SPECIMENS.map((spec) => (
-                <div
-                  key={spec.id}
-                  onClick={() => setBarcodeInput(spec.barcode)}
-                  className="p-4 px-5 flex items-center justify-between text-sm hover:bg-[var(--color-paper)] cursor-pointer transition-colors"
-                >
-                  <div>
-                    <p className="font-mono font-semibold text-[var(--color-ink)]">
-                      {spec.barcode}
-                    </p>
-                    <p className="text-xs text-[var(--color-muted)] mt-0.5">
-                      SNOMED {spec.snomed_code} — {spec.handled_by}
-                    </p>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent-border)]">
-                    {spec.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'entry' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <div className="card-elevated p-6 space-y-4">
-            <h2 className="text-base font-bold text-[var(--color-ink)]">
-              Patologi Klinik (Kuantitatif)
-            </h2>
-            <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Hemoglobin (g/dL)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={numericResult}
-                onChange={(e) => setNumericResult(e.target.value)}
-                className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] px-3 text-sm font-mono"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setFeedback(
-                  `Draft hasil PK (${numericResult} g/dL) siap dikirim ke FHIR DiagnosticReport.`
-                )
-              }
-              className="h-10 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold cursor-pointer"
-            >
-              Simpan Draft PK
-            </button>
-          </div>
-
-          <div className="card-elevated p-6 space-y-4">
-            <h2 className="text-base font-bold text-[var(--color-ink)]">
-              Patologi Anatomi (Sinoptik &amp; Slide H&amp;E)
-            </h2>
-
-            <div className="space-y-1.5">
-              <div className="relative h-44 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
-                <Image
-                  src="/images/histopathology-breast.jpg"
-                  alt="Slide mikroskopis histopatologi biopsi payudara H&E"
-                  fill
-                  sizes="(max-width: 1024px) 100vw, 480px"
-                  className="object-cover"
-                />
-              </div>
-              <p className="text-[11px] text-[var(--color-muted)]">
-                Preparat Biopsi Payudara — Pulasan H&amp;E (LOINC 22637-3)
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Nottingham Histologic Grade
-              </label>
-              <input
-                type="text"
-                value={synopticGrade}
-                onChange={(e) => setSynopticGrade(e.target.value)}
-                className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] px-3 text-sm"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setFeedback(
-                  `Draft laporan sinoptik "${synopticGrade}" siap disimpan.`
-                )
-              }
-              className="h-10 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold cursor-pointer"
-            >
-              Simpan Draft PA
-            </button>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'signoff' && (
-        <div className="card-elevated overflow-hidden divide-y divide-[var(--color-rule)]">
-          {!canSignOff && (
-            <div className="px-5 py-3 bg-[var(--color-warn-soft)] text-xs text-[var(--color-warn)]">
-              Ganti peran aktif di pojok kiri bawah ke Dokter Spesialis Patologi untuk melakukan sign-off final.
-            </div>
+        <div
+          className={cn(
+            'no-print flex items-center justify-between gap-3 text-xs font-medium px-4 py-3 rounded-[var(--radius-control)] border',
+            feedback.type === 'error'
+              ? 'text-[var(--color-critical)] bg-[var(--color-critical-soft)] border-[var(--color-critical-rule)]'
+              : 'text-[var(--color-accent)] bg-[var(--color-accent-soft)] border-[var(--color-accent-border)]'
           )}
-          {MOCK_LAB_ORDERS.map((order) => (
-            <div
-              key={order.id}
-              className="p-4 px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div>
-                <p className="text-sm font-semibold text-[var(--color-ink)]">
-                  {order.patient?.full_name}
-                </p>
-                <p className="text-xs text-[var(--color-muted)] mt-0.5">
-                  {order.order_number} — {order.loinc_test?.test_name}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={!canSignOff}
-                onClick={() =>
-                  setFeedback(
-                    `Order ${order.order_number} disahkan oleh ${identity.actorName}.`
-                  )
-                }
-                className={cn(
-                  'h-9 px-3.5 rounded-[var(--radius-control)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors',
-                  canSignOff
-                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-deep)] cursor-pointer'
-                    : 'bg-[var(--color-paper-2)] text-[var(--color-muted)] cursor-not-allowed'
-                )}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Sign-Off Final
-              </button>
-            </div>
-          ))}
+        >
+          <div className="flex items-center gap-2">
+            {feedback.type === 'error' ? (
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            )}
+            <span>{feedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] font-semibold underline cursor-pointer shrink-0"
+          >
+            Tutup
+          </button>
         </div>
+      )}
+
+      {loading ? (
+        <div className="card-elevated p-8 text-center text-sm text-[var(--color-muted)]">
+          Memuat antrean laboratorium dan hasil pemeriksaan...
+        </div>
+      ) : (
+        <>
+          {activeTab === 'specimen' && (
+            <SpecimenTab
+              orders={orders}
+              specimens={specimens}
+              onSpecimenRecorded={handleSpecimenRecorded}
+              onNotify={handleNotify}
+            />
+          )}
+
+          {activeTab === 'entry' && (
+            <ResultEntryTab
+              orders={orders}
+              results={results}
+              onResultSaved={handleResultSaved}
+              onNotify={handleNotify}
+            />
+          )}
+
+          {activeTab === 'signoff' && (
+            <SignOffTab
+              orders={orders}
+              results={results}
+              onOrderFinalized={handleOrderFinalized}
+              onNotify={handleNotify}
+            />
+          )}
+        </>
       )}
     </div>
   );
