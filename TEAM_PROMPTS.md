@@ -32,14 +32,24 @@ Panduan cepat untuk 4 anggota tim agar dapat bekerja paralel di *branch* masing-
    npm run dev
    ```
    Buka `http://localhost:3000`.
-4. **Setelah fitur selesai:**
-   ```bash
-   npm run build
-   git add .
-   git commit -m "feat: implementasi modul <nama-modul>"
-   git push origin <NAMA_BRANCH_KAMU>
-   ```
-   Buka repositori di GitHub lalu klik **Compare & pull request** ke branch `main`.
+4. **Jika ingin menambah fitur lanjutan (Sinkronisasi dari `main` + Preview Vercel):**
+   - Selalu tarik pembaruan terbaru `main` ke branch kamu sebelum mulai mengedit lagi:
+     ```bash
+     git fetch origin
+     git checkout <NAMA_BRANCH_KAMU>
+     git merge origin/main
+     npm install
+     ```
+   - Lihat hasil perubahan secara langsung saat ngoding di `http://localhost:3000` (`npm run dev`).
+   - Setelah fitur selesai & `npm run build` aman (0 error), **push ke branch sendiri (JANGAN push langsung ke `main`)**:
+     ```bash
+     npm run build
+     git add .
+     git commit -m "feat: implementasi modul <nama-modul>"
+     git push origin <NAMA_BRANCH_KAMU>
+     ```
+   - Buka repositori di GitHub -> klik **Compare & pull request** ke branch `main`.
+   - Di bagian bawah halaman PR akan otomatis muncul komentar dari bot **`vercel`** berisi link **`Preview`** untuk mengetes fitur barumu secara online sebelum Lead menekan **Merge pull request**.
 
 ---
 

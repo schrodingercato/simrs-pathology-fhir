@@ -33,7 +33,7 @@ Proyek ini menggunakan **Next.js App Router + TypeScript + Tailwind CSS + Supaba
 
 | Peran | Branch GitHub | Folder / File yang Dimiliki (EKSLUSIF) |
 | :--- | :--- | :--- |
-| **Lead Architect** | `main` | `supabase/schema.sql`, `src/types/simrs.ts`, `src/lib/*`, `src/components/*`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/api/audit/`, `src/app/api/satusehat/`, `public/images/*` |
+| **Lead Architect** | `main` | `supabase/*`, `src/types/simrs.ts`, `src/lib/*`, `src/components/*`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/not-found.tsx`, `src/app/api/audit/`, `src/app/api/auth/`, `src/app/api/practice/`, `src/app/api/satusehat/`, `public/images/*` |
 | **Anggota 1 (Frontend Dokter)** | `feat/anggota-1-portal-dokter` | `src/app/dokter/` |
 | **Anggota 2 (Frontend Lab/PA)** | `feat/anggota-2-workbench-lab` | `src/app/lab/` |
 | **Anggota 3 (Backend Orders)** | `feat/anggota-3-api-orders-specimens` | `src/app/api/orders/` |
@@ -116,12 +116,13 @@ Seluruh tipe TypeScript yang cocok dengan tabel di bawah ini tersedia di **`src/
 
 ## 4. Referensi Tipe & Helper Bersama
 
-- Tipe data lengkap: `src/types/simrs.ts` (`Patient`, `LoincTest`, `LabOrder`, `Specimen`, `LabResult`, `AuditLog`, `FHIRServiceRequest`, `FHIRDiagnosticReport`, `SynopticPathologyData`, `UserRole`).
+- Tipe data lengkap: `src/types/simrs.ts` (`Patient`, `LoincTest`, `LabOrder`, `Specimen`, `LabResult`, `AuditLog`, `FHIRServiceRequest`, `FHIRDiagnosticReport`, `SynopticPathologyData` termasuk `slide_image_data_url` & `slide_caption`, `UserRole` dengan 5 peran: `Admin SIMRS`, `Dokter Pengirim`, `Analis Lab / ATLM`, `Dokter Spesialis Patologi`, `IT RS / Interoperabilitas`).
 - Supabase client & flag koneksi: `src/lib/supabase.ts` (`supabase`, `isSupabaseConfigured`).
 - Helper Audit Log: `src/lib/audit.ts` (`recordAuditLog`) dan endpoint `POST /api/audit`.
-- Helper Klinis & SATUSEHAT: `src/lib/clinical.ts` (`evaluateTatStatus`, `buildSatusehatServiceRequest`) dan endpoint `GET/POST /api/satusehat`.
-- Komponen Visual Bersama: `src/components/SpecimenBarcode.tsx` dan `src/components/ReportQrCode.tsx`.
-- Helper Role Switcher Client: `src/components/RoleProvider.tsx` (`useUserRole()`).
+- Helper Klinis & SATUSEHAT: `src/lib/clinical.ts` (`evaluateTatStatus`, `buildSatusehatServiceRequest`) dan endpoint `GET/POST /api/satusehat` (mengirim rantai live `Location -> Encounter -> ServiceRequest -> Observation`).
+- Mode Praktik (Mulai dari 0): `supabase/practice_schema.sql`, `/api/auth/register`, `/api/auth/login`, `/api/practice/workspace`, `src/components/PracticeDashboard.tsx`.
+- Komponen Visual Bersama: `src/components/SpecimenBarcode.tsx`, `src/components/ReportQrCode.tsx`, `src/components/HospitalStoryCanvas.tsx`, `src/components/HospitalStoryLanding.tsx`.
+- Helper Role & Mode Client: `src/components/RoleProvider.tsx` (`useUserRole()`).
 - Fallback Data (jika `.env.local` belum diisi): `src/lib/mock-data.ts`.
 
 ---
@@ -132,5 +133,5 @@ Seluruh tipe TypeScript yang cocok dengan tabel di bawah ini tersedia di **`src/
 2. **Dilarang mengubah `supabase/schema.sql`, `src/types/simrs.ts`, `src/lib/supabase.ts`, `src/lib/audit.ts`, atau `src/components/Sidebar.tsx`.** File fondasi tersebut dikelola oleh Lead untuk mencegah *merge conflict*.
 3. **Selalu gunakan tipe data dari `src/types/simrs.ts` dan panggil `recordAuditLog` dari `src/lib/audit.ts`** setiap kali terjadi perubahan data (`create`, `update`, `verify`, `reject`, `sign-off`).
 4. **Pastikan fallback aman tetap terjaga** menggunakan `isSupabaseConfigured` dari `src/lib/supabase.ts` agar aplikasi tidak pernah crash bila dijalankan tanpa kredensial `.env.local`.
-5. **Pertahankan gaya desain UI yang konsisten:** Tailwind CSS, clean medical dashboard (latar `slate-50`, kartu putih bersih dengan border `slate-200/80`, aksen `teal-700`/`sky-700`, badge `rose` untuk *Critical Value*), serta ikon dari `lucide-react`.
+5. **Pertahankan gaya desain UI yang konsisten:** Token semantik WCAG 2.2 AA di `src/app/globals.css` (`--bg`, `--surface`, `--text`, `--text-muted`, `--line`, `--accent: #0F6E67`, `--danger: #B91C1C`), radius tegas `4px`/`6px`/`8px`, tipografi **Montserrat**, ikon dari `lucide-react`, tanpa *glassmorphism*, tanpa *gradient* dekoratif, tanpa `animate-pulse`, dan tanpa *middot* (`•`).
 6. **Sebelum commit/push**, wajib jalankan `npm run build` dan pastikan 0 error TypeScript maupun ESLint.
