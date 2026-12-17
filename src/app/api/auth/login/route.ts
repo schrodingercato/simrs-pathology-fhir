@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (error) {
-      if (error.code === '42P01' || error.message.includes('practitioner_accounts')) {
+      if (error.code === '42P01' || error.code === 'PGRST205') {
         return NextResponse.json(
           {
             error:
@@ -55,6 +55,15 @@ export async function POST(request: NextRequest) {
             needsMigration: true,
           },
           { status: 503 }
+        );
+      }
+      if (error.code === '42501') {
+        return NextResponse.json(
+          {
+            error:
+              'Izin RLS pada tabel `practitioner_accounts` memblokir akses. Nonaktifkan RLS atau tambahkan policy di Supabase SQL Editor.',
+          },
+          { status: 403 }
         );
       }
       return NextResponse.json(

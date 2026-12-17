@@ -28,8 +28,11 @@ ALTER TABLE lab_orders
 CREATE INDEX IF NOT EXISTS idx_patients_workspace_owner ON patients(workspace_owner);
 CREATE INDEX IF NOT EXISTS idx_lab_orders_workspace_owner ON lab_orders(workspace_owner);
 
--- 3. Nonaktifkan RLS & beri hak akses role anon/authenticated (prototipe tim)
+-- 3. Nonaktifkan RLS & beri policy + hak akses role anon/authenticated (prototipe tim)
 ALTER TABLE practitioner_accounts DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "allow_all_practitioner_accounts" ON practitioner_accounts;
+CREATE POLICY "allow_all_practitioner_accounts" ON practitioner_accounts
+  FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
