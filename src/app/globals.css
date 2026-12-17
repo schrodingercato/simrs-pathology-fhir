@@ -57,9 +57,9 @@
 @theme inline {
   --color-background: var(--bg);
   --color-foreground: var(--text);
-  --font-display: var(--font-poppins);
-  --font-sans: var(--font-poppins);
-  --font-mono: var(--font-ibm-plex-mono);
+  --font-display: var(--font-montserrat);
+  --font-sans: var(--font-montserrat);
+  --font-mono: var(--font-montserrat);
 }
 
 html,
@@ -67,14 +67,19 @@ body {
   overflow-x: clip;
   background-color: var(--bg);
   color: var(--text);
-  font-family: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-montserrat), ui-sans-serif, system-ui, sans-serif;
 }
 
 h1,
 h2,
 h3 {
-  font-family: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-montserrat), ui-sans-serif, system-ui, sans-serif;
   letter-spacing: -0.015em;
+}
+
+pre,
+pre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 table,
