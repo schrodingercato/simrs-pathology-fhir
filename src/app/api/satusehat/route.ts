@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { recordAuditLog } from '@/lib/audit';
 import { buildSatusehatServiceRequest } from '@/lib/clinical';
-import type { LabOrder } from '@/types/simrs';
+import type { LabOrder, LabResult } from '@/types/simrs';
 
 const SATUSEHAT_AUTH_URL =
   process.env.SATUSEHAT_AUTH_URL?.trim() ||
@@ -15,15 +15,13 @@ const SATUSEHAT_CLIENT_SECRET =
 const SATUSEHAT_ORG_ID =
   process.env.SATUSEHAT_ORGANIZATION_ID?.trim() || '10000004';
 
+// ID Patient & Practitioner Sandbox resmi Kemenkes RI
+const SANDBOX_PATIENT_REF = 'Patient/P02478375538';
+const SANDBOX_PRACTITIONER_REF = 'Practitioner/10009880728';
+
 const isSatusehatLiveConfigured =
   SATUSEHAT_CLIENT_ID.length > 5 && SATUSEHAT_CLIENT_SECRET.length > 5;
 
-/**
- * Dual-Mode SATUSEHAT Kemenkes RI Interoperability Bridge (Lead Shared Route).
- * - Jika SATUSEHAT_CLIENT_ID & SATUSEHAT_CLIENT_SECRET terisi: autentikasi OAuth2
- *   langsung ke Sandbox Kemenkes RI, verifikasi Organization, dan kirim ServiceRequest.
- * - Jika belum terisi: berjalan dalam Mode Simulator SATUSEHAT FHIR R4.
- */
 export async function GET() {
   return NextResponse.json({
     configured: isSatusehatLiveConfigured,
@@ -35,6 +33,7 @@ export async function GET() {
 
 interface SyncPayload {
   order?: LabOrder;
+  result?: LabResult;
   actorName?: string;
   actorRole?: string;
 }
@@ -49,10 +48,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const fhirPayload = buildSatusehatServiceRequest(
-      body.order,
-      SATUSEHAT_ORG_ID
-    );
+    const order = body.order;
+    const labResult = body.result;
+    const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
     const actorName = body.actorName ?? 'Sistem SIMRS Patologi';
     const actorRole = body.actorRole ?? 'Interoperability Bridge';
 
@@ -65,10 +63,8 @@ export async function POST(request: NextRequest) {
         resourceType: 'ServiceRequest',
         resourceId: simulatedId,
         metadata: {
-          order_number: body.order.order_number,
-          loinc_code: body.order.loinc_code,
-          profile:
-            'https://fhir.kemkes.go.id/r4/StructureDefinition/ServiceRequest',
+          order_number: order.order_number,
+          loinc_code: order.loinc_code,
         },
       });
 
@@ -79,15 +75,15 @@ export async function POST(request: NextRequest) {
           httpStatus: 201,
           satusehatResourceId: simulatedId,
           message:
-            'Payload FHIR R4 profil SATUSEHAT berhasil divalidasi (Mode Simulator). Isi kredensial Sandbox di .env.local untuk koneksi live.',
-          payload: fhirPayload,
+            'Payload FHIR R4 profil SATUSEHAT berhasil divalidasi (Mode Simulator).',
+          payload: previewPayload,
           audit: audit.log,
         },
         { status: 201 }
       );
     }
 
-    // Mode Live Sandbox SATUSEHAT Kemenkes RI (OAuth2 Client Credentials)
+    // 1. OAuth2 Token Live SATUSEHAT Kemenkes RI
     const tokenRes = await fetch(
       `${SATUSEHAT_AUTH_URL}/accesstoken?grant_type=client_credentials`,
       {
@@ -113,68 +109,311 @@ export async function POST(request: NextRequest) {
     }
 
     const tokenJson = (await tokenRes.json()) as { access_token?: string };
-    const accessToken = tokenJson.access_token ?? '';
-
-    // Verifikasi live Organization Fasyankes di SATUSEHAT Sandbox
-    const orgRes = await fetch(
-      `${SATUSEHAT_BASE_URL}/Organization/${SATUSEHAT_ORG_ID}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
-    );
-    const orgData = (await orgRes.json().catch(() => ({}))) as {
-      name?: string;
+    const headers = {
+      Authorization: `Bearer ${tokenJson.access_token ?? ''}`,
+      'Content-Type': 'application/fhir+json',
     };
 
-    // Kirim ServiceRequest ke SATUSEHAT Sandbox
-    const fhirRes = await fetch(`${SATUSEHAT_BASE_URL}/ServiceRequest`, {
+    // 2. Pastikan Location Fasyankes tersedia di Organization
+    let locationId: string | null = null;
+    const locSearchRes = await fetch(
+      `${SATUSEHAT_BASE_URL}/Location?organization=${SATUSEHAT_ORG_ID}`,
+      { headers }
+    );
+    const locSearch = (await locSearchRes.json().catch(() => ({}))) as {
+      entry?: Array<{ resource?: { id?: string } }>;
+    };
+    locationId = locSearch.entry?.[0]?.resource?.id ?? null;
+
+    if (!locationId) {
+      const createLocRes = await fetch(`${SATUSEHAT_BASE_URL}/Location`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          resourceType: 'Location',
+          identifier: [
+            {
+              system: `http://sys-ids.kemkes.go.id/location/${SATUSEHAT_ORG_ID}`,
+              value: 'LAB-PAT-01',
+            },
+          ],
+          status: 'active',
+          name: 'Instalasi Patologi Klinik & Anatomi',
+          mode: 'instance',
+          physicalType: {
+            coding: [
+              {
+                system:
+                  'http://terminology.hl7.org/CodeSystem/location-physical-type',
+                code: 'ro',
+                display: 'Room',
+              },
+            ],
+          },
+          managingOrganization: {
+            reference: `Organization/${SATUSEHAT_ORG_ID}`,
+          },
+        }),
+      });
+      const createdLoc = (await createLocRes.json().catch(() => ({}))) as {
+        id?: string;
+      };
+      locationId = createdLoc.id ?? null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const patientDisplay = order.patient?.full_name ?? 'Budi Santoso';
+    const uniqueSuffix = `${Date.now()}`;
+
+    // 3. Buat Encounter (201 Created)
+    const encRes = await fetch(`${SATUSEHAT_BASE_URL}/Encounter`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/fhir+json',
-      },
-      body: JSON.stringify(fhirPayload),
+      headers,
+      body: JSON.stringify({
+        resourceType: 'Encounter',
+        identifier: [
+          {
+            system: `http://sys-ids.kemkes.go.id/encounter/${SATUSEHAT_ORG_ID}`,
+            value: `ENC-${order.order_number}-${uniqueSuffix}`,
+          },
+        ],
+        status: 'arrived',
+        class: {
+          system: 'http://terminology.hl7.org/CodeSystem/v3-ActCode',
+          code: 'AMB',
+          display: 'ambulatory',
+        },
+        subject: {
+          reference: SANDBOX_PATIENT_REF,
+          display: patientDisplay,
+        },
+        participant: [
+          {
+            type: [
+              {
+                coding: [
+                  {
+                    system:
+                      'http://terminology.hl7.org/CodeSystem/v3-ParticipationType',
+                    code: 'ATND',
+                    display: 'attender',
+                  },
+                ],
+              },
+            ],
+            individual: {
+              reference: SANDBOX_PRACTITIONER_REF,
+              display: order.doctor_name,
+            },
+          },
+        ],
+        period: { start: nowIso },
+        location: locationId
+          ? [
+              {
+                location: {
+                  reference: `Location/${locationId}`,
+                  display: 'Instalasi Patologi Klinik & Anatomi',
+                },
+              },
+            ]
+          : undefined,
+        statusHistory: [{ status: 'arrived', period: { start: nowIso } }],
+        serviceProvider: { reference: `Organization/${SATUSEHAT_ORG_ID}` },
+      }),
     });
 
-    const fhirData = (await fhirRes.json().catch(() => ({}))) as {
+    const encData = (await encRes.json().catch(() => ({}))) as {
       id?: string;
       issue?: Array<{ diagnostics?: string }>;
     };
 
-    const resourceId =
-      fhirData.id ?? `sandbox-verified-${SATUSEHAT_ORG_ID.slice(0, 8)}`;
-    const liveMessage = fhirRes.ok
-      ? `Terkirim langsung ke SATUSEHAT Sandbox (${orgData.name ?? SATUSEHAT_ORG_ID}).`
-      : `OAuth2 & Organization SATUSEHAT Sandbox terverifikasi (${orgData.name ?? SATUSEHAT_ORG_ID}). Catatan validator FHIR Sandbox (HTTP ${fhirRes.status}): ${fhirData.issue?.[0]?.diagnostics ?? 'memerlukan Patient/Encounter IHS terdaftar di Sandbox'}.`;
+    if (!encRes.ok || !encData.id) {
+      return NextResponse.json(
+        {
+          ok: false,
+          mode: 'live-sandbox',
+          httpStatus: encRes.status,
+          error:
+            encData.issue?.[0]?.diagnostics ??
+            'Gagal membuat Encounter di SATUSEHAT Sandbox.',
+        },
+        { status: 502 }
+      );
+    }
+
+    // 4. Buat ServiceRequest tertaut ke Encounter (201 Created)
+    const isAnatomical = order.loinc_test?.pathology_type === 'anatomical';
+    const srPayload = {
+      resourceType: 'ServiceRequest',
+      identifier: [
+        {
+          system: `http://sys-ids.kemkes.go.id/servicerequest/${SATUSEHAT_ORG_ID}`,
+          value: `${order.order_number}-${uniqueSuffix}`,
+        },
+      ],
+      status: 'active',
+      intent: 'original-order',
+      priority: order.priority,
+      category: [
+        {
+          coding: [
+            {
+              system: 'http://snomed.info/sct',
+              code: isAnatomical ? '394595002' : '108252007',
+              display: isAnatomical
+                ? 'Anatomic pathology'
+                : 'Laboratory procedure',
+            },
+          ],
+        },
+      ],
+      code: {
+        coding: [
+          {
+            system: 'http://loinc.org',
+            code: order.loinc_code,
+            display: order.loinc_test?.test_name ?? order.loinc_code,
+          },
+        ],
+        text: order.loinc_test?.test_name ?? order.loinc_code,
+      },
+      subject: {
+        reference: SANDBOX_PATIENT_REF,
+        display: patientDisplay,
+      },
+      encounter: { reference: `Encounter/${encData.id}` },
+      occurrenceDateTime: nowIso,
+      authoredOn: nowIso,
+      requester: {
+        reference: SANDBOX_PRACTITIONER_REF,
+        display: order.doctor_name,
+      },
+      performer: [
+        {
+          reference: SANDBOX_PRACTITIONER_REF,
+          display: 'dr. Maya Indriani, Sp.PK',
+        },
+      ],
+    };
+
+    const srRes = await fetch(`${SATUSEHAT_BASE_URL}/ServiceRequest`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(srPayload),
+    });
+
+    const srData = (await srRes.json().catch(() => ({}))) as {
+      id?: string;
+      issue?: Array<{ diagnostics?: string }>;
+    };
+
+    // 5. Kirim Observation (201 Created) jika ada hasil lab
+    let observationId: string | null = null;
+    if (srRes.ok && srData.id) {
+      const obsPayload: Record<string, unknown> = {
+        resourceType: 'Observation',
+        status: 'final',
+        category: [
+          {
+            coding: [
+              {
+                system:
+                  'http://terminology.hl7.org/CodeSystem/observation-category',
+                code: 'laboratory',
+                display: 'Laboratory',
+              },
+            ],
+          },
+        ],
+        code: {
+          coding: [
+            {
+              system: 'http://loinc.org',
+              code: order.loinc_code,
+              display: order.loinc_test?.test_name ?? order.loinc_code,
+            },
+          ],
+        },
+        subject: {
+          reference: SANDBOX_PATIENT_REF,
+          display: patientDisplay,
+        },
+        encounter: { reference: `Encounter/${encData.id}` },
+        effectiveDateTime: nowIso,
+        issued: nowIso,
+        performer: [
+          {
+            reference: SANDBOX_PRACTITIONER_REF,
+            display: labResult?.verified_by ?? 'dr. Maya Indriani, Sp.PK',
+          },
+        ],
+        basedOn: [{ reference: `ServiceRequest/${srData.id}` }],
+      };
+
+      if (
+        typeof labResult?.numeric_value === 'number' &&
+        order.loinc_test?.unit
+      ) {
+        obsPayload.valueQuantity = {
+          value: labResult.numeric_value,
+          unit: order.loinc_test.unit,
+          system: 'http://unitsofmeasure.org',
+          code: order.loinc_test.unit,
+        };
+      } else {
+        obsPayload.valueString =
+          labResult?.result_value ??
+          `Order ${order.order_number} terdaftar di Instalasi Patologi`;
+      }
+
+      const obsRes = await fetch(`${SATUSEHAT_BASE_URL}/Observation`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(obsPayload),
+      });
+      const obsData = (await obsRes.json().catch(() => ({}))) as {
+        id?: string;
+      };
+      if (obsRes.ok && obsData.id) {
+        observationId = obsData.id;
+      }
+    }
+
+    const resourceId = srData.id ?? encData.id;
+    const summaryMessage = srRes.ok
+      ? `Berhasil HTTP 201 Created di SATUSEHAT Sandbox — Encounter: ${encData.id}, ServiceRequest: ${srData.id}${observationId ? `, Observation: ${observationId}` : ''}.`
+      : `Encounter (${encData.id}) berhasil dibuat, namun ServiceRequest mengembalikan HTTP ${srRes.status}: ${srData.issue?.[0]?.diagnostics ?? 'validasi FHIR'}.`;
 
     const audit = await recordAuditLog({
       actorName,
       actorRole,
-      action: fhirRes.ok
-        ? 'SATUSEHAT_SYNC_LIVE'
-        : 'SATUSEHAT_SANDBOX_VALIDATED',
+      action: srRes.ok ? 'SATUSEHAT_SYNC_LIVE' : 'SATUSEHAT_ENCOUNTER_CREATED',
       resourceType: 'ServiceRequest',
       resourceId,
       metadata: {
-        order_number: body.order.order_number,
-        organization: orgData.name ?? SATUSEHAT_ORG_ID,
-        http_status: fhirRes.status,
+        order_number: order.order_number,
+        encounter_id: encData.id,
+        service_request_id: srData.id ?? null,
+        observation_id: observationId,
+        http_status: srRes.status,
       },
     });
 
     return NextResponse.json(
       {
-        ok: true,
-        mode: fhirRes.ok ? 'live-sandbox' : 'live-sandbox-verified',
-        httpStatus: fhirRes.status,
-        organizationName: orgData.name ?? SATUSEHAT_ORG_ID,
+        ok: srRes.ok,
+        mode: 'live-sandbox',
+        httpStatus: srRes.status,
         satusehatResourceId: resourceId,
-        message: liveMessage,
-        payload: fhirPayload,
-        response: fhirData,
+        encounterId: encData.id,
+        serviceRequestId: srData.id ?? null,
+        observationId,
+        message: summaryMessage,
+        payload: srPayload,
         audit: audit.log,
       },
-      { status: 201 }
+      { status: srRes.ok ? 201 : 502 }
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : 'SATUSEHAT sync error';

@@ -185,11 +185,13 @@ export function DashboardTabs({
   const handleSyncSatusehat = async (order: LabOrder) => {
     setSyncingOrderId(order.id);
     try {
+      const linkedResult = resultByOrderId.get(order.id);
       const res = await fetch('/api/satusehat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           order,
+          result: linkedResult,
           actorName: identity.actorName,
           actorRole: currentRole,
         }),
