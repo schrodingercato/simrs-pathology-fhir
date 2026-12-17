@@ -42,15 +42,27 @@ flowchart LR
 
 ---
 
-## Pembagian Tim, Branching & Kontributor (5 Orang)
+## Pembagian Tim, Branching & Role Demo Estafet (5 Orang)
 
-| Peran Tim | Akun GitHub | Branch | Folder Eksklusif | Role Demo Estafet |
-| :--- | :--- | :--- | :--- | :--- |
-| **Lead Architect** | `schrodingercato` | `main` | `supabase/*`, `src/types/simrs.ts`, `src/lib/*`, `src/components/*`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/not-found.tsx`, `src/app/api/audit/`, `src/app/api/auth/`, `src/app/api/practice/`, `src/app/api/satusehat/` | Admin SIMRS (Host) |
-| **Anggota 1** | `destakezia` | `feat/anggota-1-portal-dokter` | `src/app/dokter/` | Dokter Pengirim (DPJP) |
-| **Anggota 2** | `nasywabiil2330-boop` | `feat/anggota-2-workbench-lab` | `src/app/lab/` | Analis Lab / ATLM |
-| **Anggota 3** | `gyanareea` | `feat/anggota-3-api-orders-specimens` | `src/app/api/orders/` | Dokter Spesialis Patologi |
-| **Anggota 4** | `anindraa` | `feat/anggota-4-lis-fhir-bridge` | `src/app/api/lis/` | IT RS / Interoperabilitas |
+### A. Kontribusi Pembangunan Awal (Tahap 1 — Sudah Di-merge ke `main`)
+
+| Peran Awal | Akun GitHub | Branch Tahap 1 | Folder Eksklusif |
+| :--- | :--- | :--- | :--- |
+| **Lead (Ica)** | `schrodingercato` | `main` | Fondasi, Layout, Dashboard, Mode Praktik, SATUSEHAT Bridge |
+| **Anggota 1 (Kezia)** | `destakezia` | `feat/anggota-1-portal-dokter` | `src/app/dokter/` |
+| **Anggota 2 (Nasywa)** | `nasywabiil2330-boop` | `feat/anggota-2-workbench-lab` | `src/app/lab/` |
+| **Anggota 3 (Fidellyne)** | `gyanareea` | `feat/anggota-3-api-orders-specimens` | `src/app/api/orders/` |
+| **Anggota 4 (Anin)** | `anindraa` | `feat/anggota-4-lis-fhir-bridge` | `src/app/api/lis/` |
+
+### B. Pembagian Role Demo Estafet & Branch Eksplorasi Tahap 2
+
+| Urutan Demo | Nama | Role Demo | Branch Baru (Dari `main` Terbaru) | Fokus Area Eksplorasi |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Ica** | **Admin SIMRS** *(Host Pembuka)* | `main` | Halaman Awal 3D, Mode Praktik (dari 0), & Review Merge PR |
+| **2** | **Fidellyne** | **Dokter Pengirim** *(DPJP)* | `feat/demo-fidellyne-dokter` | `src/app/dokter/` (CPOE, Riwayat, Delta Check, CPPT, PDF) |
+| **3** | **Anin** | **Analis Lab / ATLM** | `feat/demo-anin-analis` | `src/app/lab/components/SpecimenTab.tsx`, `ResultEntryTab.tsx`, `src/app/api/lis/` |
+| **4** | **Nasywa** | **Dokter Spesialis Patologi** | `feat/demo-nasywa-patolog` | `src/app/lab/components/SignOffTab.tsx` (Sign-Off Final, TAT, Read-Back) |
+| **5** | **Kezia** | **IT RS / Interoperabilitas** | `feat/demo-kezia-it-satusehat` | `src/app/api/satusehat/` & `src/app/api/audit/` (FHIR R4, SATUSEHAT, Audit Trail) |
 
 > Panduan pengembangan, aturan AI anti-konflik, dan alur Pull Request + Preview Vercel tersedia di [`TEAM_PROMPTS.md`](./TEAM_PROMPTS.md) dan [`PROJECT_CONTEXT.md`](./PROJECT_CONTEXT.md).
 
