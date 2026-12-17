@@ -6,6 +6,7 @@ import { asObject, asText, catalogUcum, evaluateAbnormalFlag, findOrder, interpr
 import { atField, FhirIssue } from './issue';
 import { loincCodes, mapObservation, readReferences, rejectModifiers } from './observation';
 import { validateSpecimens } from './specimen';
+import { assertAnalyticEligibility } from '../eligibility';
 
 function resultStatus(status: unknown, root: string): ResultStatus {
   switch (status) {
@@ -65,7 +66,7 @@ export async function validateReport(access: LisAccess, body: Record<string, unk
   const order = orderId
     ? await findOrder(access.db, orderId).catch((error: unknown) => atField(error, 'order_id'))
     : await findOrder(access.db, basedOn[0], true).catch((error: unknown) => atField(error, `${root}.basedOn`));
-  if (!order && (isSupabaseConfigured || !orderId)) throw new FhirIssue(404, 'Order tidak ditemukan.', orderId ? 'order_id' : `${root}.basedOn`);
+  if (!order) throw new FhirIssue(404, 'Order tidak ditemukan.', orderId ? 'order_id' : `${root}.basedOn`);
 
   const [patientId] = readReferences(report.subject === undefined ? undefined : [report.subject], 'Patient', `${root}.subject`);
   if (!patientId) throw new FhirIssue(422, 'DiagnosticReport.subject harus merujuk pasien.', `${root}.subject`, 'required');
@@ -77,6 +78,13 @@ export async function validateReport(access: LisAccess, body: Record<string, unk
   }
   if (order && code !== order.loinc_code) {
     throw new FhirIssue(409, 'Kode LOINC tidak cocok dengan order.', `${root}.code.coding`);
+  }
+  if (order) {
+    try {
+      assertAnalyticEligibility(order, nextStatus, access.actor.role === 'demo' ? body.demo_specimen : undefined);
+    } catch (error) {
+      atField(error, `${root}.specimen`);
+    }
   }
   const checkSpecimen = validateSpecimens(report, order, patientId, root);
 
@@ -107,8 +115,10 @@ export async function validateReport(access: LisAccess, body: Record<string, unk
     (typeof body.abnormal_flag !== 'string' || !Object.hasOwn(interpretationCodes, body.abnormal_flag))) {
     throw new FhirIssue(400, 'abnormal_flag tidak valid.', 'abnormal_flag');
   }
-  // The legacy envelope can carry a flag, but the catalog determines the stored interpretation.
-  const abnormalFlag = numericValue === null ? 'normal' : evaluateAbnormalFlag(numericValue, test);
+  // Numerical interpretation always comes from the catalogue. PA flags are categorical.
+  const reportedFlag = body.abnormal_flag as keyof typeof interpretationCodes | undefined;
+  const abnormalFlag = numericValue !== null ? evaluateAbnormalFlag(numericValue, test)
+    : test.pathology_type === 'anatomical' && reportedFlag ? reportedFlag : 'normal';
   const conclusion = asText(report.conclusion);
   const resultValue = numericValue !== null ? `${numericValue} ${test.unit}`
     : text ?? conclusion ?? (synoptic ? 'Laporan sinoptik patologi anatomi' : undefined);

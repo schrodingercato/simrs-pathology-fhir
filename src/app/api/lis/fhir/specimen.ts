@@ -1,6 +1,7 @@
 import { asObject, asObjects, asText, type OrderWithSpecimens } from '../shared';
 import { FhirIssue } from './issue';
 import { readReferences, rejectModifiers } from './observation';
+import { isEligibleSpecimen } from '../eligibility-client';
 
 export function validateSpecimens(
   report: Record<string, unknown>,
@@ -24,6 +25,9 @@ export function validateSpecimens(
     const id = reference?.startsWith('#') ? contained?.id : readReferences([entry], 'Specimen', path)[0];
     const specimen = order?.specimens.find((item) => item.id === id);
     if (!specimen) throw new FhirIssue(409, 'Spesimen tidak terdaftar pada order.', `${path}.reference`);
+    if (!isEligibleSpecimen(specimen, order?.loinc_test?.snomed_specimen_code)) {
+      throw new FhirIssue(409, 'Spesimen rujukan tidak layak untuk analitik.', `${path}.reference`);
+    }
     if (!contained) return;
 
     const containedPath = `${root}.contained[${(report.contained as unknown[]).indexOf(contained)}]`;

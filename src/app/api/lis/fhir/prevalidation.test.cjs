@@ -29,21 +29,42 @@ const order = MOCK_LAB_ORDERS.find((item) => item.loinc_code === '10839-9');
 const specimen = MOCK_SPECIMENS.find((item) => item.order_id === order.id);
 let calls = [];
 let snapshot;
+let orderForValidation = { ...order, status: 'in_progress', specimens: [specimen] };
+let revisionResult;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input);
   const method = init?.method ?? 'GET';
   calls.push([url.pathname, method]);
   assert.equal(configured, true);
-  assert.equal(method, 'GET');
   const authorization = new Headers(init?.headers).get('authorization');
+  if (revisionResult && url.pathname === '/rest/v1/lab_results') {
+    if (method === 'GET') return Response.json([revisionResult]);
+    assert.equal(method, 'PATCH');
+    assert.equal(url.searchParams.get('version'), 'eq.' + revisionResult.version);
+    revisionResult = { ...revisionResult, ...JSON.parse(init.body) };
+    return Response.json(revisionResult);
+  }
+  if (revisionResult && url.pathname === '/rest/v1/lab_orders' && method === 'PATCH') {
+    assert.equal(url.searchParams.get('status'), 'eq.final');
+    assert.equal(JSON.parse(init.body).status, 'amended');
+    return Response.json({ id: order.id });
+  }
+  if (revisionResult && url.pathname === '/rest/v1/audit_logs') {
+    assert.equal(method, 'POST');
+    return Response.json(JSON.parse(init.body), { status: 201 });
+  }
+  assert.equal(method, 'GET');
   if (url.pathname === '/auth/v1/user') {
+    if (authorization === 'Bearer pathologist-token') {
+      return Response.json({ id: 'pathologist', app_metadata: { lis_role: 'pathologist' }, aud: 'authenticated' });
+    }
     if (authorization === 'Bearer integration-token') {
       return Response.json({ id: 'integration', app_metadata: { lis_role: 'lis_integration' }, aud: 'authenticated' });
     }
     assert.equal(authorization, 'Bearer analyst-token');
     return Response.json({ id: 'analyst', app_metadata: { lis_role: 'lab_analyst' }, aud: 'authenticated' });
   }
-  assert.equal(authorization, 'Bearer analyst-token');
+  assert.ok(['Bearer analyst-token', 'Bearer pathologist-token'].includes(authorization));
   assert.equal(url.pathname, '/rest/v1/lab_orders');
   if (url.searchParams.get('lab_results.limit') === '101') {
     assert.equal(url.searchParams.get('select'), 'id,status,lab_results(id,fhir_diagnostic_report_id,version,verified_by,verified_at)');
@@ -57,11 +78,13 @@ globalThis.fetch = async (input, init) => {
     assert.match(url.searchParams.get('select'), /lab_results\(\*\)/);
     return Response.json(snapshot ? [snapshot] : []);
   }
-  return Response.json([{ ...order, specimens: [specimen] }]);
+  return Response.json([orderForValidation]);
 };
 
 const validator = require('./validate/route.ts');
 const ingest = require('./route.ts');
+const simulator = require('../simulate/route.ts');
+const specimenOrders = require('../../orders/specimens/route.ts');
 const exporter = require('./export/route.ts');
 const reconciliation = require('../reconciliation/route.ts');
 const { reconcileOrder } = require('../reconciliation/check.ts');
@@ -69,7 +92,7 @@ const { reconciliationFixtures } = require('../reconciliation/fixtures.ts');
 const url = 'http://localhost/api/lis/fhir/validate';
 const code = { coding: [{ system: 'http://loinc.org', code: order.loinc_code }] };
 const fixture = {
-  resourceType: 'DiagnosticReport', id: 'prevalidation-fixture', status: 'preliminary', code,
+  resourceType: 'DiagnosticReport', id: 'prevalidation-fixture', status: configured ? 'preliminary' : 'final', code,
   subject: { reference: 'Patient/' + order.patient_id },
   basedOn: [{ reference: 'ServiceRequest/' + order.fhir_service_request_id }],
   contained: [{
@@ -77,10 +100,13 @@ const fixture = {
     valueQuantity: { value: 0.02, unit: 'ng/mL', system: 'http://unitsofmeasure.org' },
   }],
 };
-function request(body, token = configured ? 'analyst-token' : '') {
+function request(body, token = configured ? 'analyst-token' : '', version) {
   return new NextRequest(url, {
     method: 'POST', body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+    headers: {
+      'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }),
+      ...(version !== undefined && { 'If-Match': '"' + version + '"' }),
+    },
   });
 }
 async function check(body, status, expression) {
@@ -146,6 +172,118 @@ test('rejects unauthenticated configured access before order lookup', { skip: !c
   assert.equal(response.status, 401);
   assert.equal((await response.json()).issue[0].code, 'login');
   assert.deepEqual(calls, []);
+});
+
+test('blocks preliminary changes to signed orders and requires a pathologist and reason for revision', async () => {
+  const previous = orderForValidation;
+  try {
+    for (const status of configured ? ['final', 'amended'] : ['final']) {
+      orderForValidation = { ...previous, status };
+      const preliminary = { ...fixture, status: 'preliminary' };
+      assert.equal((await ingest.POST(request(preliminary))).status, 409);
+      assert.equal((await simulator.POST(request({ order_id: order.id }))).status, 409);
+    }
+    const amended = { ...fixture, status: 'amended' };
+    const token = configured ? 'pathologist-token' : '';
+    if (configured) assert.equal((await validator.POST(request({ diagnosticReport: amended, reason: 'Koreksi sintetis' }))).status, 403);
+    assert.equal((await validator.POST(request(amended, token))).status, 422);
+    assert.equal((await validator.POST(request({ diagnosticReport: amended, reason: 'Koreksi sintetis' }, token))).status, 200);
+  } finally {
+    orderForValidation = previous;
+  }
+});
+
+test('uses stored specimen quality and ignores demo evidence when configured', { skip: !configured }, async () => {
+  const previous = orderForValidation;
+  const payload = { diagnosticReport: fixture, demo_specimen: specimen };
+  try {
+    for (const status of ['hemolyzed', 'insufficient', 'rejected']) {
+      orderForValidation = { ...previous, specimens: [{ ...specimen, status }] };
+      assert.equal((await validator.POST(request(payload))).status, 409);
+      assert.equal((await ingest.POST(request(payload))).status, 409);
+      assert.equal((await simulator.POST(request({ order_id: order.id, demo_specimen: specimen }))).status, 409);
+    }
+    const rejected = { ...specimen, id: 'unsatisfactory', status: 'rejected' };
+    orderForValidation = { ...previous, specimens: [specimen, rejected] };
+    await check({ ...fixture, specimen: [{ reference: 'Specimen/' + rejected.id }] }, 409, 'DiagnosticReport.specimen[0].reference');
+    await check(fixture, 200);
+  } finally {
+    orderForValidation = previous;
+  }
+});
+
+test('requires the current version and persists an authorized amendment', { skip: !configured }, async () => {
+  const previous = orderForValidation;
+  try {
+    orderForValidation = { ...previous, status: 'final' };
+    revisionResult = { ...MOCK_LAB_RESULTS.find((item) => item.order_id === order.id) };
+    const version = revisionResult.version;
+    const diagnosticReport = { ...fixture, status: 'amended' };
+    const body = { diagnosticReport, reason: 'Koreksi pengukuran sintetis' };
+    calls = [];
+    assert.equal((await ingest.POST(request(body, 'pathologist-token'))).status, 428);
+    assert.equal((await ingest.POST(request(body, 'pathologist-token', version + 1))).status, 412);
+    assert.ok(calls.every(([, method]) => method === 'GET'));
+    const accepted = await ingest.POST(request(body, 'pathologist-token', version));
+    assert.equal(accepted.status, 201);
+    const result = await accepted.json();
+    assert.equal(result.data.version, version + 1);
+    assert.equal(result.data.verified_by, 'pathologist');
+    assert.equal(result.order_status, 'amended');
+    assert.equal(result.audit_persisted, true);
+  } finally {
+    revisionResult = undefined;
+    orderForValidation = previous;
+  }
+});
+
+test('preserves the PA summary, categorical flag, and H&E attachment via LIS', { skip: configured }, async () => {
+  const pa = MOCK_LAB_ORDERS.find((item) => item.loinc_code === '22637-3');
+  const paCode = { coding: [{ system: 'http://loinc.org', code: pa.loinc_code }] };
+  const synoptic = { histologic_type: 'Fixture sintetis', slide_image_data_url: 'data:image/png;base64,iVBORw0KGgo=', slide_caption: 'H&E sintetis' };
+  const report = {
+    ...fixture,
+    status: 'preliminary',
+    subject: { reference: 'Patient/' + pa.patient_id },
+    basedOn: [{ reference: 'ServiceRequest/' + pa.fhir_service_request_id }],
+    code: paCode,
+    contained: [{ resourceType: 'Observation', id: 'result', status: 'preliminary', code: paCode, valueString: 'Ringkasan sintetis' }],
+    conclusion: 'Catatan sintetis',
+  };
+  const response = await ingest.POST(request({ diagnosticReport: report, synoptic_data: synoptic, abnormal_flag: 'high' }));
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.deepEqual(result.synoptic_data, synoptic);
+  assert.equal(result.result_value, 'Ringkasan sintetis');
+  assert.equal(result.abnormal_flag, 'high');
+});
+
+test('requires rejection reasons and enables local demo analysis only after acceptable receipt', { skip: configured }, async () => {
+  const pending = MOCK_LAB_ORDERS.find((item) => item.status === 'ordered');
+  const receipt = {
+    order_id: pending.id, barcode: 'P0-SYNTHETIC', handled_by: 'Demo analyst',
+    snomed_code: pending.loinc_test.snomed_specimen_code,
+  };
+  for (const status of ['hemolyzed', 'insufficient', 'rejected']) {
+    assert.equal((await specimenOrders.POST(request({ ...receipt, status }))).status, 400);
+    const response = await specimenOrders.POST(request({ ...receipt, status, rejection_reason: 'Kondisi sintetis' }));
+    assert.equal(response.status, 201);
+    const rejected = await response.json();
+    assert.equal(rejected.order_status, 'rejected');
+    assert.equal((await simulator.POST(request({ order_id: pending.id, demo_specimen: rejected.data }))).status, 409);
+  }
+  const response = await specimenOrders.POST(request({ ...receipt, status: 'acceptable' }));
+  assert.equal(response.status, 201);
+  const accepted = await response.json();
+  assert.equal(accepted.order_status, 'specimen_collected');
+  assert.equal((await simulator.POST(request({ order_id: pending.id }))).status, 409);
+  const simulation = await simulator.POST(request({ order_id: pending.id, demo_specimen: accepted.data, force_critical: true }));
+  assert.equal(simulation.status, 200);
+  const preview = await simulation.json();
+  assert.equal(preview.is_critical, true);
+  const ingestion = await ingest.POST(request({ diagnosticReport: preview.diagnosticReport, demo_specimen: accepted.data }));
+  assert.equal(ingestion.status, 201);
+  assert.equal((await ingestion.json()).stored, false);
 });
 
 const exportResult = (id = order.id, token = configured ? 'analyst-token' : '') =>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import {
   Activity,
@@ -17,8 +17,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
-import { recordAuditLog } from '@/lib/audit';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { workbenchDemoSpecimens } from './SpecimenTab';
+import { isEligibleSpecimen, isSignedOrder } from '@/app/api/lis/eligibility-client';
 import { cn } from '@/lib/utils';
 import type {
   AbnormalFlag,
@@ -27,6 +28,7 @@ import type {
   LabResult,
   OrderStatus,
   PathologyType,
+  Specimen,
   SynopticPathologyData,
 } from '@/types/simrs';
 import {
@@ -68,10 +70,35 @@ export function ResultEntryTab({
 }: ResultEntryTabProps) {
   const { currentRole, identity } = useUserRole();
 
-  const analyticOrders = useMemo(
-    () => orders.filter((o) => o.status !== 'rejected'),
-    [orders]
-  );
+  const analyticOrders = orders;
+  const [specimens, setSpecimens] = useState<Specimen[] | null>(null);
+  const [specimenLoadFailed, setSpecimenLoadFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/orders/specimens', { signal: controller.signal, cache: 'no-store' })
+      .then(async (response) => {
+        const json = await response.json() as { data?: Specimen[] };
+        if (!response.ok || !Array.isArray(json.data)) throw new Error('Invalid specimen response');
+        if (!controller.signal.aborted) setSpecimens(json.data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSpecimenLoadFailed(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const specimenList = [...(specimens ?? []), ...workbenchDemoSpecimens.values()];
+  const getAnalyticBlock = (order: LabOrder) => {
+    if (isSignedOrder(order.status)) return 'Hasil sudah disahkan. Koreksi dilakukan oleh patolog melalui alur revisi LIS.';
+    if (order.status === 'ordered' || order.status === 'rejected') return 'Terima spesimen yang layak di tab Pre-Analitik sebelum memulai analitik.';
+    if (specimenLoadFailed) return 'Kelayakan spesimen gagal diperiksa. Muat ulang Workbench dan coba lagi.';
+    if (!specimens) return 'Memeriksa kelayakan spesimen?';
+    if (!specimenList.some((specimen) => specimen.order_id === order.id &&
+      isEligibleSpecimen(specimen, order.loinc_test?.snomed_specimen_code))) {
+      return 'Analitik diblokir karena belum ada spesimen layak dengan kode SNOMED CT yang sesuai.';
+    }
+    return null;
+  };
 
   const [typeFilter, setTypeFilter] = useState<PathologyFilter>('all');
   const [selectedOrderId, setSelectedOrderId] = useState<string>(
@@ -93,20 +120,17 @@ export function ResultEntryTab({
     );
   }, [analyticOrders, typeFilter]);
 
-  const effectiveOrderId = filteredOrders.some((o) => o.id === selectedOrderId)
-    ? selectedOrderId
-    : (filteredOrders[0]?.id ?? '');
+  const selectedOrder = filteredOrders.find((o) => o.id === selectedOrderId) ?? null;
+  const analyticBlock = selectedOrder ? getAnalyticBlock(selectedOrder) : null;
+  const readOnly = Boolean(analyticBlock);
+  const demoSpecimen = !isSupabaseConfigured && selectedOrder
+    ? [...workbenchDemoSpecimens.values()].find((item) => item.order_id === selectedOrder.id &&
+      isEligibleSpecimen(item, selectedOrder.loinc_test?.snomed_specimen_code))
+    : undefined;
 
-  const selectedOrder =
-    filteredOrders.find((o) => o.id === effectiveOrderId) ?? null;
-
-  const existingResult = useMemo(
-    () =>
-      selectedOrder
-        ? results.find((r) => r.order_id === selectedOrder.id)
-        : undefined,
-    [results, selectedOrder]
-  );
+  const existingResult = selectedOrder
+    ? results.find((r) => r.order_id === selectedOrder.id)
+    : undefined;
 
   // State form Patologi Klinik (PK)
   const [numericInput, setNumericInput] = useState<string>(() =>
@@ -171,6 +195,76 @@ export function ResultEntryTab({
 
   const [simulating, setSimulating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [startedOrders, setStartedOrders] = useState<string[]>([]);
+  const busy = saving || simulating || uploadingSlide;
+
+  async function lisHeaders() {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data.session?.access_token) throw new Error('Sesi Supabase Auth diperlukan untuk mengakses LIS.');
+      headers.set('Authorization', 'Bearer ' + data.session.access_token);
+    }
+    return headers;
+  }
+
+  async function saveReport(
+    order: LabOrder,
+    diagnosticReport: FHIRDiagnosticReport,
+    fields: { numeric_value?: number; abnormal_flag: AbnormalFlag; synoptic_data?: SynopticPathologyData },
+  ) {
+    const headers = await lisHeaders();
+    if (existingResult) headers.set('If-Match', '"' + existingResult.version + '"');
+    const body = JSON.stringify({ order_id: order.id, diagnosticReport, demo_specimen: demoSpecimen, ...fields });
+    if (isSupabaseConfigured && order.status === 'specimen_collected' && !startedOrders.includes(order.id)) {
+      const validation = await fetch('/api/lis/fhir/validate', { method: 'POST', headers, body });
+      if (!validation.ok) {
+        const failure = await validation.json() as { issue?: { diagnostics?: string }[] };
+        throw new Error(failure.issue?.[0]?.diagnostics ?? 'Validasi hasil LIS gagal.');
+      }
+      const start = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ order_id: order.id, status: 'in_progress', actor_name: identity.actorName, actor_role: currentRole }),
+      });
+      if (!start.ok) {
+        const failure = await start.json() as { error?: string };
+        throw new Error(failure.error ?? 'Gagal memulai analitik pada order.');
+      }
+      setStartedOrders((previous) => [...previous, order.id]);
+    }
+
+    const response = await fetch('/api/lis/fhir', { method: 'POST', headers, body });
+    const json = await response.json() as {
+      data: LabResult | null;
+      stored: boolean;
+      order_status: OrderStatus;
+      result_value: string;
+      numeric_value: number | null;
+      abnormal_flag: AbnormalFlag;
+      synoptic_data: SynopticPathologyData | null;
+      error?: string;
+    };
+    if (!response.ok || (isSupabaseConfigured && (!json.stored || !json.data))) {
+      throw new Error(json.error ?? 'LIS belum mengonfirmasi penyimpanan hasil.');
+    }
+    const result: LabResult = json.data ?? {
+      id: existingResult?.id ?? crypto.randomUUID(),
+      order_id: order.id,
+      fhir_diagnostic_report_id: diagnosticReport.id,
+      result_value: json.result_value,
+      numeric_value: json.numeric_value,
+      abnormal_flag: json.abnormal_flag,
+      synoptic_data: json.synoptic_data,
+      pathologist_notes: diagnosticReport.conclusion ?? null,
+      verified_by: null,
+      verified_at: null,
+      version: (existingResult?.version ?? 0) + 1,
+    };
+    onResultSaved(result, json.order_status);
+    onNotify('success', 'Hasil ' + order.order_number + (json.stored ? ' tersimpan melalui LIS.' : ' tercatat dalam sesi demo.'));
+  }
+
 
   const loadOrderIntoForm = (order: LabOrder) => {
     setSelectedOrderId(order.id);
@@ -282,13 +376,14 @@ export function ResultEntryTab({
       : (simulatedFlag ?? 'normal');
 
   const handleSimulateAnalyzer = async (forceCritical = false) => {
-    if (!selectedOrder) return;
+    if (!selectedOrder || readOnly || busy) return;
     setSimulating(true);
     try {
       const payload: Record<string, unknown> = {
         order_id: selectedOrder.id,
         loinc_code: selectedOrder.loinc_code,
         force_critical: forceCritical,
+        demo_specimen: demoSpecimen,
       };
       if (!forceCritical && parsedNumeric !== null) {
         payload.simulated_value = parsedNumeric;
@@ -296,7 +391,7 @@ export function ResultEntryTab({
 
       const response = await fetch('/api/lis/simulate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await lisHeaders(),
         body: JSON.stringify(payload),
       });
 
@@ -318,8 +413,8 @@ export function ResultEntryTab({
           ? `Analyzer mendeteksi NILAI KRITIS (${json.abnormal_flag.toUpperCase()}): ${json.result_value}`
           : `Simulasi Analyzer selesai: ${json.result_value} (${ABNORMAL_FLAG_LABEL[json.abnormal_flag]}).`
       );
-    } catch {
-      onNotify('error', 'Terjadi kesalahan jaringan saat menghubungi /api/lis/simulate.');
+    } catch (error) {
+      onNotify('error', error instanceof Error ? error.message : 'Simulasi Analyzer gagal.');
     } finally {
       setSimulating(false);
     }
@@ -327,7 +422,7 @@ export function ResultEntryTab({
 
   const handleSaveClinicalResult = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedOrder) return;
+    if (!selectedOrder || readOnly || busy) return;
     if (parsedNumeric === null) {
       onNotify('error', 'Masukkan nilai numerik hasil pemeriksaan terlebih dahulu.');
       return;
@@ -416,116 +511,12 @@ export function ResultEntryTab({
           `${resultString} (${ABNORMAL_FLAG_LABEL[flag]})`,
       };
 
-      let savedResult: LabResult | null = null;
-      const nextStatus: OrderStatus =
-        selectedOrder.status === 'final' ? 'final' : 'preliminary';
-
-      if (isSupabaseConfigured && existingResult) {
-        const { data, error } = await supabase
-          .from('lab_results')
-          .update({
-            fhir_diagnostic_report_id: reportId,
-            result_value: resultString,
-            numeric_value: parsedNumeric,
-            abnormal_flag: flag,
-            pathologist_notes: pathologistNotes.trim() || null,
-            version: (existingResult.version ?? 1) + 1,
-          })
-          .eq('id', existingResult.id)
-          .select()
-          .single();
-
-        if (error) {
-          onNotify('error', `Gagal memperbarui hasil PK: ${error.message}`);
-          return;
-        }
-
-        if (selectedOrder.status !== 'final') {
-          await supabase
-            .from('lab_orders')
-            .update({ status: nextStatus })
-            .eq('id', selectedOrder.id);
-        }
-
-        await recordAuditLog({
-          actorName: identity.actorName,
-          actorRole: currentRole,
-          action: 'UPDATE_CLINICAL_RESULT',
-          resourceType: 'lab_results',
-          resourceId: reportId,
-          metadata: {
-            order_id: selectedOrder.id,
-            order_number: selectedOrder.order_number,
-            numeric_value: parsedNumeric,
-            abnormal_flag: flag,
-          },
-        });
-
-        savedResult = data as LabResult;
-      } else {
-        const response = await fetch('/api/lis/fhir', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            order_id: selectedOrder.id,
-            diagnosticReport,
-            numeric_value: parsedNumeric,
-            abnormal_flag: flag,
-          }),
-        });
-
-        const json = (await response.json()) as {
-          data?: LabResult;
-          fhir_diagnostic_report_id?: string;
-          error?: string;
-        };
-
-        if (!response.ok) {
-          onNotify('error', json.error ?? 'Gagal mengirim FHIR DiagnosticReport.');
-          return;
-        }
-
-        if (isSupabaseConfigured && json.data?.id) {
-          // Pastikan tetap berstatus belum terverifikasi final sebelum Sign-Off Patolog
-          const { data: patched } = await supabase
-            .from('lab_results')
-            .update({
-              pathologist_notes: pathologistNotes.trim() || null,
-              verified_by: null,
-              verified_at: null,
-            })
-            .eq('id', json.data.id)
-            .select()
-            .single();
-
-          savedResult = (patched as LabResult | null) ?? json.data;
-        } else {
-          savedResult = {
-            id: existingResult?.id ?? crypto.randomUUID(),
-            order_id: selectedOrder.id,
-            fhir_diagnostic_report_id:
-              json.fhir_diagnostic_report_id ?? reportId,
-            result_value: resultString,
-            numeric_value: parsedNumeric,
-            abnormal_flag: flag,
-            synoptic_data: null,
-            pathologist_notes: pathologistNotes.trim() || null,
-            verified_by: existingResult?.verified_by ?? null,
-            verified_at: existingResult?.verified_at ?? null,
-            version: existingResult ? existingResult.version + 1 : 1,
-          };
-        }
-      }
-
-      if (savedResult) {
-        onResultSaved(savedResult, nextStatus);
-        onNotify(
-          'success',
-          `Hasil PK ${selectedOrder.order_number} (${resultString}) disimpan via FHIR DiagnosticReport.`
-        );
-      }
-    } catch {
-      onNotify('error', 'Terjadi kesalahan saat menyimpan hasil Patologi Klinik.');
+      await saveReport(selectedOrder, diagnosticReport, {
+        numeric_value: parsedNumeric,
+        abnormal_flag: flag,
+      });
+    } catch (error) {
+      onNotify('error', error instanceof Error ? error.message : 'Penyimpanan hasil PK gagal.');
     } finally {
       setSaving(false);
     }
@@ -564,7 +555,7 @@ export function ResultEntryTab({
 
   const handleSaveAnatomicalResult = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedOrder) return;
+    if (!selectedOrder || readOnly || busy) return;
 
     const synopticPayload: SynopticPathologyData = {};
     if (histologicType.trim())
@@ -612,100 +603,38 @@ export function ResultEntryTab({
       const reportId =
         existingResult?.fhir_diagnostic_report_id ??
         `dr-pa-${crypto.randomUUID().slice(0, 8)}`;
-      const nextStatus: OrderStatus =
-        selectedOrder.status === 'final' ? 'final' : 'preliminary';
-
-      let savedResult: LabResult;
-
-      if (isSupabaseConfigured) {
-        if (existingResult) {
-          const { data, error } = await supabase
-            .from('lab_results')
-            .update({
-              result_value: summaryValue,
-              abnormal_flag: paAbnormalFlag,
-              synoptic_data: synopticPayload,
-              pathologist_notes: pathologistNotes.trim() || null,
-              version: (existingResult.version ?? 1) + 1,
-            })
-            .eq('id', existingResult.id)
-            .select()
-            .single();
-
-          if (error) {
-            onNotify('error', `Gagal memperbarui synoptic PA: ${error.message}`);
-            return;
-          }
-          savedResult = data as LabResult;
-        } else {
-          const { data, error } = await supabase
-            .from('lab_results')
-            .insert({
-              order_id: selectedOrder.id,
-              fhir_diagnostic_report_id: reportId,
-              result_value: summaryValue,
-              numeric_value: null,
-              abnormal_flag: paAbnormalFlag,
-              synoptic_data: synopticPayload,
-              pathologist_notes: pathologistNotes.trim() || null,
-              verified_by: null,
-              verified_at: null,
-              version: 1,
-            })
-            .select()
-            .single();
-
-          if (error) {
-            onNotify('error', `Gagal menyimpan synoptic PA: ${error.message}`);
-            return;
-          }
-          savedResult = data as LabResult;
-        }
-
-        if (selectedOrder.status !== 'final') {
-          await supabase
-            .from('lab_orders')
-            .update({ status: nextStatus })
-            .eq('id', selectedOrder.id);
-        }
-      } else {
-        savedResult = {
-          id: existingResult?.id ?? crypto.randomUUID(),
-          order_id: selectedOrder.id,
-          fhir_diagnostic_report_id: reportId,
-          result_value: summaryValue,
-          numeric_value: null,
-          abnormal_flag: paAbnormalFlag,
-          synoptic_data: synopticPayload,
-          pathologist_notes: pathologistNotes.trim() || null,
-          verified_by: existingResult?.verified_by ?? null,
-          verified_at: existingResult?.verified_at ?? null,
-          version: existingResult ? existingResult.version + 1 : 1,
-        };
-      }
-
-      await recordAuditLog({
-        actorName: identity.actorName,
-        actorRole: currentRole,
-        action: 'SAVE_SYNOPTIC_PATHOLOGY',
-        resourceType: 'lab_results',
-        resourceId: savedResult.fhir_diagnostic_report_id ?? savedResult.id,
-        metadata: {
-          order_id: selectedOrder.id,
-          order_number: selectedOrder.order_number,
-          loinc_code: selectedOrder.loinc_code,
-          synoptic_data: synopticPayload,
-          abnormal_flag: paAbnormalFlag,
-        },
+      const now = new Date().toISOString();
+      const code = { coding: [{
+        system: 'http://loinc.org',
+        code: selectedOrder.loinc_code,
+        display: selectedOrder.loinc_test?.test_name ?? selectedOrder.loinc_code,
+      }] };
+      const diagnosticReport: FHIRDiagnosticReport = {
+        resourceType: 'DiagnosticReport',
+        id: reportId,
+        status: 'preliminary',
+        basedOn: [{ reference: 'ServiceRequest/' + (selectedOrder.fhir_service_request_id ?? selectedOrder.id) }],
+        subject: { reference: 'Patient/' + selectedOrder.patient_id },
+        category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0074', code: 'PAT', display: 'Pathology' }] }],
+        code,
+        effectiveDateTime: now,
+        issued: now,
+        conclusion: pathologistNotes.trim() || undefined,
+        result: [{ reference: '#result' }],
+        contained: [{
+          resourceType: 'Observation',
+          id: 'result',
+          status: 'preliminary',
+          code,
+          valueString: summaryValue,
+        }],
+      };
+      await saveReport(selectedOrder, diagnosticReport, {
+        abnormal_flag: paAbnormalFlag,
+        synoptic_data: synopticPayload,
       });
-
-      onResultSaved(savedResult, nextStatus);
-      onNotify(
-        'success',
-        `Laporan Sinoptik PA untuk ${selectedOrder.order_number} berhasil disimpan.`
-      );
-    } catch {
-      onNotify('error', 'Terjadi kesalahan saat menyimpan laporan sinoptik PA.');
+    } catch (error) {
+      onNotify('error', error instanceof Error ? error.message : 'Penyimpanan laporan PA gagal.');
     } finally {
       setSaving(false);
     }
@@ -736,6 +665,7 @@ export function ResultEntryTab({
               <button
                 key={tab.id}
                 type="button"
+                disabled={busy}
                 onClick={() => handleFilterChange(tab.id)}
                 className={cn(
                   'px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer',
@@ -752,6 +682,7 @@ export function ResultEntryTab({
 
         <div className="divide-y divide-[var(--color-rule)] max-h-[640px] overflow-y-auto">
           {filteredOrders.map((order) => {
+            const blocked = getAnalyticBlock(order);
             const res = results.find((r) => r.order_id === order.id);
             const isSelected = order.id === selectedOrder?.id;
             const isPA = order.loinc_test?.pathology_type === 'anatomical';
@@ -760,6 +691,7 @@ export function ResultEntryTab({
               <button
                 key={order.id}
                 type="button"
+                disabled={busy}
                 onClick={() => loadOrderIntoForm(order)}
                 className={cn(
                   'w-full text-left px-5 py-3.5 space-y-1.5 transition-colors cursor-pointer',
@@ -789,7 +721,7 @@ export function ResultEntryTab({
                         ORDER_STATUS_BADGE[order.status]
                       )}
                     >
-                      {ORDER_STATUS_LABEL[order.status]}
+                      Order {ORDER_STATUS_LABEL[order.status]}
                     </span>
                   </div>
                 </div>
@@ -803,6 +735,10 @@ export function ResultEntryTab({
 
                 <p className="text-xs text-[var(--color-ink-2)] truncate">
                   {order.loinc_code} — {order.loinc_test?.test_name ?? '-'}
+                </p>
+
+                <p className="text-xs font-medium text-[var(--color-ink-2)]">
+                  {isSignedOrder(order.status) ? 'Hasil baca-saja' : blocked ? 'Analitik belum siap' : 'Layak analitik'}
                 </p>
 
                 {res && (
@@ -834,6 +770,11 @@ export function ResultEntryTab({
 
       {/* Kolom Kanan (7 cols): Form Analitik PK atau PA */}
       <div className="lg:col-span-7">
+        {analyticBlock && (
+          <p role="status" className="card-elevated px-4 py-3 mb-3 text-sm text-[var(--color-ink)]">
+            {selectedOrder && ORDER_STATUS_LABEL[selectedOrder.status]}. {analyticBlock}
+          </p>
+        )}
         {!selectedOrder ? (
           <div className="card-elevated p-8 text-center text-sm text-[var(--color-muted)]">
             Pilih order pemeriksaan dari daftar di sebelah kiri untuk mulai menginput hasil.
@@ -841,8 +782,9 @@ export function ResultEntryTab({
         ) : isClinical ? (
           <form
             onSubmit={handleSaveClinicalResult}
-            className="card-elevated p-6 space-y-5"
+            className="card-elevated p-6"
           >
+            <fieldset disabled={readOnly || busy} className="min-w-0 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[var(--color-rule)] pb-4">
               <div>
                 <div className="flex items-center gap-2">
@@ -1019,12 +961,14 @@ export function ResultEntryTab({
                 {saving ? 'Menyimpan...' : 'Simpan Hasil PK'}
               </button>
             </div>
+            </fieldset>
           </form>
         ) : (
           <form
             onSubmit={handleSaveAnatomicalResult}
-            className="card-elevated p-6 space-y-5"
+            className="card-elevated p-6"
           >
+            <fieldset disabled={readOnly || busy} className="min-w-0 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[var(--color-rule)] pb-4">
               <div>
                 <div className="flex items-center gap-2">
@@ -1321,7 +1265,7 @@ export function ResultEntryTab({
 
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--color-rule)]">
               <span className="text-xs text-[var(--color-muted)]">
-                Disimpan ke <span className="font-mono">lab_results.synoptic_data</span> + Audit Log
+                Dikirim ke LIS bersama data sinoptik
               </span>
               <button
                 type="submit"
@@ -1332,6 +1276,7 @@ export function ResultEntryTab({
                 {saving ? 'Menyimpan...' : 'Simpan Laporan Sinoptik PA'}
               </button>
             </div>
+            </fieldset>
           </form>
         )}
       </div>

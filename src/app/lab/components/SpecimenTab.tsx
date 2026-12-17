@@ -13,6 +13,7 @@ import {
 import { useUserRole } from '@/components/RoleProvider';
 import { SpecimenBarcode } from '@/components/SpecimenBarcode';
 import { evaluateTatStatus } from '@/lib/clinical';
+import { isEligibleSpecimen } from '@/app/api/lis/eligibility-client';
 import { cn, formatDateTime } from '@/lib/utils';
 import type {
   LabOrder,
@@ -28,6 +29,8 @@ import {
   SPECIMEN_STATUS_BADGE,
   SPECIMEN_STATUS_OPTIONS,
 } from './lab-helpers';
+
+export const workbenchDemoSpecimens = new Map<string, Specimen>();
 
 interface SpecimenTabProps {
   orders: LabOrder[];
@@ -48,7 +51,7 @@ export function SpecimenTab({
     () =>
       orders.filter(
         (order) =>
-          order.status === 'ordered' || order.status === 'specimen_collected'
+          order.status === 'ordered' || order.status === 'specimen_collected' || order.status === 'rejected'
       ),
     [orders]
   );
@@ -69,11 +72,7 @@ export function SpecimenTab({
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const effectiveSelectedOrderId = preAnalyticOrders.some(
-    (o) => o.id === selectedOrderId
-  )
-    ? selectedOrderId
-    : (preAnalyticOrders[0]?.id ?? '');
+  const effectiveSelectedOrderId = selectedOrderId;
 
   const selectedOrder =
     preAnalyticOrders.find((o) => o.id === effectiveSelectedOrderId) ?? null;
@@ -93,10 +92,10 @@ export function SpecimenTab({
   const handleSelectOrder = (order: LabOrder) => {
     setSelectedOrderId(order.id);
     setValidationError(null);
-    const linkedSpec = specimens.find((s) => s.order_id === order.id);
-    setBarcodeInput(
-      linkedSpec?.barcode ?? defaultSpecimenBarcodeForOrder(order)
-    );
+    setSpecimenStatus('acceptable');
+    setRejectionReason('');
+    const usedBarcode = specimens.some((s) => s.order_id === order.id);
+    setBarcodeInput(usedBarcode ? '' : defaultSpecimenBarcodeForOrder(order));
   };
 
   const handleBarcodeChange = (value: string) => {
@@ -113,7 +112,8 @@ export function SpecimenTab({
         (o) => o.id === matchedSpecimen.order_id
       );
       if (matchedOrder) {
-        setSelectedOrderId(matchedOrder.id);
+        handleSelectOrder(matchedOrder);
+        setBarcodeInput(value);
         return;
       }
     }
@@ -122,7 +122,8 @@ export function SpecimenTab({
       (o) => o.order_number.toLowerCase() === trimmed
     );
     if (matchedOrderByNumber) {
-      setSelectedOrderId(matchedOrderByNumber.id);
+      handleSelectOrder(matchedOrderByNumber);
+      setBarcodeInput(value);
     }
   };
 
@@ -140,9 +141,9 @@ export function SpecimenTab({
       return;
     }
 
-    if (specimenStatus === 'rejected' && !rejectionReason.trim()) {
+    if (specimenStatus !== 'acceptable' && !rejectionReason.trim()) {
       setValidationError(
-        'Alasan penolakan wajib diisi saat status spesimen ditolak (rejected).'
+        'Alasan penolakan wajib diisi untuk spesimen yang tidak layak.'
       );
       return;
     }
@@ -169,26 +170,28 @@ export function SpecimenTab({
 
       const json = (await response.json()) as {
         data?: Specimen;
+        order_status?: OrderStatus;
+        source?: string;
         error?: string;
         detail?: string;
       };
 
-      if (!response.ok || !json.data) {
+      if (!response.ok || !json.data || !json.order_status) {
         const msg = json.error ?? json.detail ?? 'Gagal menyimpan validasi spesimen.';
         setValidationError(msg);
         onNotify('error', msg);
         return;
       }
 
-      const nextStatus: OrderStatus =
-        specimenStatus === 'rejected' ? 'rejected' : 'specimen_collected';
-
-      onSpecimenRecorded(json.data, nextStatus);
-      setBarcodeInput(json.data.barcode);
+      if (json.source === 'mock-fallback') {
+        workbenchDemoSpecimens.set(json.data.id, json.data);
+      }
+      onSpecimenRecorded(json.data, json.order_status);
+      setBarcodeInput('');
       setRejectionReason('');
       onNotify(
         'success',
-        `Spesimen ${json.data.barcode} untuk ${selectedOrder.order_number} dicatat sebagai "${specimenStatus}" oleh ${identity.actorName}.`
+        `Kualitas spesimen ${json.data.barcode} tercatat sebagai ${json.data.status}. ${isEligibleSpecimen(json.data, snomedCode) ? 'Spesimen layak untuk analitik.' : 'Spesimen ini diblokir dari analitik.'} Status order ${ORDER_STATUS_LABEL[json.order_status]}.`
       );
     } catch {
       const msg = 'Terjadi kesalahan jaringan saat mengirim validasi spesimen.';
@@ -215,8 +218,7 @@ export function SpecimenTab({
                 Antrean Order Pre-Analitik ({preAnalyticOrders.length})
               </h2>
               <p className="text-xs text-[var(--color-muted)] mt-0.5">
-                Order berstatus <span className="font-mono">ordered</span> dan{' '}
-                <span className="font-mono">specimen_collected</span>. Klik baris untuk validasi.
+                Pilih order baru, order yang sudah menerima spesimen, atau order ditolak untuk pengambilan ulang.
               </p>
             </div>
             <div className="relative w-full sm:w-56">
@@ -316,8 +318,7 @@ export function SpecimenTab({
 
             {filteredQueue.length === 0 && (
               <div className="px-5 py-10 text-center text-xs text-[var(--color-muted)]">
-                Tidak ada order berstatus <span className="font-mono">ordered</span> atau{' '}
-                <span className="font-mono">specimen_collected</span> saat ini.
+                Tidak ada order pre-analitik yang sesuai.
               </div>
             )}
           </div>
@@ -346,7 +347,8 @@ export function SpecimenTab({
                       (linkedOrder.status === 'ordered' ||
                         linkedOrder.status === 'specimen_collected')
                     ) {
-                      setSelectedOrderId(linkedOrder.id);
+                      handleSelectOrder(linkedOrder);
+                      setBarcodeInput(spec.barcode);
                     }
                   }}
                   className="p-4 px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm hover:bg-[var(--color-paper)] cursor-pointer transition-colors"
@@ -378,7 +380,10 @@ export function SpecimenTab({
                         SPECIMEN_STATUS_BADGE[spec.status]
                       )}
                     >
-                      {spec.status}
+                      Kualitas {spec.status}
+                    </span>
+                    <span className="text-xs font-medium text-[var(--color-ink-2)]">
+                      {isEligibleSpecimen(spec, linkedOrder?.loinc_test?.snomed_specimen_code) ? 'Layak analitik' : 'Analitik diblokir'}
                     </span>
                   </div>
                 </div>
@@ -504,7 +509,7 @@ export function SpecimenTab({
             htmlFor="specimen-status-select"
             className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
           >
-            Status Kelayakan Spesimen
+            Kualitas Spesimen
           </label>
           <select
             id="specimen-status-select"
@@ -529,17 +534,13 @@ export function SpecimenTab({
               htmlFor="specimen-rejection-reason"
               className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
             >
-              Alasan Penolakan / Catatan Kualitas{' '}
-              {specimenStatus === 'rejected' ? (
-                <span className="text-[var(--color-critical)]">* (Wajib)</span>
-              ) : (
-                <span className="text-[var(--color-muted)] font-normal">(Opsional)</span>
-              )}
+              Alasan penolakan <span className="text-[var(--color-critical)]">(wajib)</span>
             </label>
             <textarea
               id="specimen-rejection-reason"
+              aria-invalid={Boolean(validationError && !rejectionReason.trim())}
               rows={3}
-              required={specimenStatus === 'rejected'}
+              required
               value={rejectionReason}
               onChange={(e) => {
                 setRejectionReason(e.target.value);
@@ -556,7 +557,7 @@ export function SpecimenTab({
         )}
 
         {validationError && (
-          <div className="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] px-3 py-2.5 text-xs text-[var(--color-critical)]">
+          <div role="alert" className="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] px-3 py-2.5 text-xs text-[var(--color-critical)]">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{validationError}</span>
           </div>

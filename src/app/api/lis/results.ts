@@ -64,7 +64,7 @@ export async function processResult(
     if (lookupError) throw new LisError(503, 'Gagal memeriksa hasil LIS sebelumnya.');
     if (rows.length > 1) throw new LisError(409, 'Order memiliki beberapa hasil. Rekonsiliasi diperlukan.');
     const existing = rows[0] as LabResult | undefined;
-    if (existing?.verified_by && nextStatus === 'preliminary') {
+    if ((existing?.verified_by || existing?.verified_at) && nextStatus === 'preliminary') {
       throw new LisError(409, 'Hasil terverifikasi tidak dapat ditimpa oleh laporan preliminary.');
     }
 
@@ -86,8 +86,8 @@ export async function processResult(
       if (expectedVersion !== undefined && existing?.version !== expectedVersion) {
         throw new LisError(412, 'Versi hasil telah berubah.');
       }
-      if (existing && status === nextStatus && expectedVersion === undefined) {
-        throw new LisError(428, 'Sertakan If-Match untuk mengubah hasil pada status yang sama.');
+      if (existing && (status === nextStatus || nextStatus === 'amended') && expectedVersion === undefined) {
+        throw new LisError(428, 'Sertakan If-Match untuk mengubah hasil pada status yang sama atau mengirim revisi.');
       }
       if (!existing && (status === 'final' || status === 'amended' || nextStatus === 'amended')) {
         throw new LisError(409, 'Hasil awal harus tersedia sebelum mengirim revisi.');

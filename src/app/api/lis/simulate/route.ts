@@ -5,6 +5,7 @@ import { isSupabaseConfigured } from '@/lib/supabase';
 import type { FHIRDiagnosticReport, FHIRObservationSummary, LoincTest } from '@/types/simrs';
 import { authorizeLis, type LisAccess } from '../auth';
 import { processResult } from '../results';
+import { assertAnalyticEligibility } from '../eligibility';
 import {
   asText, catalogUcum, evaluateAbnormalFlag, findOrder, INTERPRETATION, interpretationCodes,
   LisError, lisErrorResponse, LOINC, readBody, serviceRequestId, UCUM,
@@ -49,10 +50,11 @@ export async function POST(request: NextRequest) {
     if (autoCommit && !orderId) throw new LisError(400, 'order_id wajib untuk auto_commit.');
 
     const order = orderId ? await findOrder(access.db, orderId) : undefined;
-    if (orderId && !order && isSupabaseConfigured) throw new LisError(404, 'Order tidak ditemukan.');
+    if (orderId && !order) throw new LisError(404, 'Order tidak ditemukan.');
     if (order && loincCode && order.loinc_code !== loincCode) {
       throw new LisError(409, 'Kode LOINC tidak cocok dengan order.');
     }
+    if (order) assertAnalyticEligibility(order, 'preliminary', access.actor.role === 'demo' ? body.demo_specimen : undefined);
     const code = loincCode ?? order?.loinc_code ?? '718-7';
     const test = order?.loinc_test ?? await findTest(access.db, code);
     if (!test) throw new LisError(404, `Kode LOINC ${code} tidak ditemukan di katalog.`);
