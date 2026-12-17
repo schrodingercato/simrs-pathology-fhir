@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Barcode,
   CheckCircle2,
   Clock,
@@ -32,6 +33,17 @@ import {
 } from './lab-helpers';
 
 export const workbenchDemoSpecimens = new Map<string, Specimen>();
+
+// Keep the accepted order available across the existing Workbench tab switch.
+let pendingAnalyticOrder: string | undefined;
+
+export function getPendingAnalyticOrder(orders: LabOrder[]) {
+  return orders.find((order) => order.id === pendingAnalyticOrder)?.id;
+}
+
+export function clearAnalyticOrder() {
+  pendingAnalyticOrder = undefined;
+}
 
 interface SpecimenTabProps {
   orders: LabOrder[];
@@ -72,11 +84,17 @@ export function SpecimenTab({
   const [searchQuery, setSearchQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
-
-  const effectiveSelectedOrderId = selectedOrderId;
+  const [scanFeedback, setScanFeedback] = useState('');
+  const [acceptedOrderId, setAcceptedOrderId] = useState<string>();
+  const barcodeRef = useRef<HTMLInputElement>(null);
+  const qualityRef = useRef<HTMLSelectElement>(null);
+  const acceptedActionRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (acceptedOrderId) acceptedActionRef.current?.focus();
+  }, [acceptedOrderId]);
 
   const selectedOrder =
-    preAnalyticOrders.find((o) => o.id === effectiveSelectedOrderId) ?? null;
+    preAnalyticOrders.find((o) => o.id === selectedOrderId) ?? null;
 
   const filteredQueue = useMemo(() => {
     if (!searchQuery.trim()) return preAnalyticOrders;
@@ -90,21 +108,25 @@ export function SpecimenTab({
     );
   }, [preAnalyticOrders, searchQuery]);
 
-  const handleSelectOrder = (order: LabOrder) => {
-    setSelectedOrderId(order.id);
-    setValidationError(null);
-    setSpecimenStatus('acceptable');
-    setRejectionReason('');
-    const usedBarcode = specimens.some((s) => s.order_id === order.id);
-    setBarcodeInput(usedBarcode ? '' : defaultSpecimenBarcodeForOrder(order));
+  const handleSelectOrder = (order: LabOrder, focusBarcode = true) => {
+    if (order.id !== selectedOrderId) {
+      if ((rejectionReason.trim() || specimenStatus !== 'acceptable') &&
+        !window.confirm('Pindah order dan lepaskan validasi spesimen yang belum dicatat?')) return false;
+      setSelectedOrderId(order.id);
+      setValidationError(null);
+      setScanFeedback('');
+      setSpecimenStatus('acceptable');
+      setRejectionReason('');
+      const usedBarcode = specimens.some((s) => s.order_id === order.id);
+      setBarcodeInput(usedBarcode ? '' : defaultSpecimenBarcodeForOrder(order));
+    }
+    if (focusBarcode) barcodeRef.current?.focus();
+    return true;
   };
 
-  const handleBarcodeChange = (value: string) => {
-    setBarcodeInput(value);
-    setValidationError(null);
-    const trimmed = value.trim().toLowerCase();
-    if (!trimmed) return;
-
+  const resolveScan = () => {
+    const trimmed = barcodeInput.trim().toLowerCase();
+    if (!trimmed) return false;
     const matchedSpecimen = specimens.find(
       (s) => s.barcode.toLowerCase() === trimmed
     );
@@ -112,25 +134,39 @@ export function SpecimenTab({
       const matchedOrder = preAnalyticOrders.find(
         (o) => o.id === matchedSpecimen.order_id
       );
-      if (matchedOrder) {
-        handleSelectOrder(matchedOrder);
-        setBarcodeInput(value);
-        return;
-      }
+      if (matchedOrder && !handleSelectOrder(matchedOrder)) return true;
+      setValidationError(matchedOrder
+        ? `Barcode ${matchedSpecimen.barcode} sudah tercatat untuk ${matchedOrder.order_number}. Gunakan barcode baru untuk spesimen pengganti.`
+        : 'Barcode sudah tercatat pada order di luar antrean pre-analitik.');
+      return true;
     }
 
     const matchedOrderByNumber = preAnalyticOrders.find(
       (o) => o.order_number.toLowerCase() === trimmed
     );
     if (matchedOrderByNumber) {
-      handleSelectOrder(matchedOrderByNumber);
-      setBarcodeInput(value);
+      if (handleSelectOrder(matchedOrderByNumber)) {
+        setBarcodeInput('');
+        setScanFeedback(`Order ${matchedOrderByNumber.order_number} dipilih. Pindai barcode spesimen.`);
+      }
+      return true;
     }
+    return false;
+  };
+
+  const openAcceptedOrder = () => {
+    pendingAnalyticOrder = acceptedOrderId;
+    const entryTab = Array.from(document.querySelectorAll('button')).find(
+      (button) => /^Input Hasil\s*\(\d+\)$/.test(button.textContent?.trim() ?? '')
+    );
+    if (entryTab) entryTab.click();
+    else setScanFeedback('Buka tab Input Hasil untuk melanjutkan order ini.');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
+    if (submitting || resolveScan()) return;
 
     if (!selectedOrder) {
       setValidationError('Pilih order pemeriksaan dari antrean terlebih dahulu.');
@@ -198,6 +234,14 @@ export function SpecimenTab({
       onSpecimenRecorded(json.data, json.order_status);
       setBarcodeInput('');
       setRejectionReason('');
+      setSpecimenStatus('acceptable');
+      if (json.order_status === 'specimen_collected' && isEligibleSpecimen(json.data, snomedCode)) {
+        setAcceptedOrderId(json.data.order_id);
+        setScanFeedback(`Spesimen ${json.data.barcode} siap dianalisis untuk ${selectedOrder.order_number}.`);
+      } else {
+        setAcceptedOrderId(undefined);
+        setScanFeedback('');
+      }
       const destination = json.source === 'mock-fallback'
         ? 'tercatat untuk sesi demo ini'
         : 'tersimpan di Supabase';
@@ -221,8 +265,234 @@ export function SpecimenTab({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Kolom Kanan (5 cols): Form Scan/Input Barcode & Validasi Spesimen */}
+      <form
+        onSubmit={handleSubmit}
+        className="min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-1 card-elevated p-4 sm:p-6 space-y-4 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--color-accent)]"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--color-rule)] pb-3.5">
+          <div>
+            <h2 className="text-base font-bold text-[var(--color-ink)] flex items-center gap-2">
+              <TestTube2 className="h-4 w-4 text-[var(--color-accent)]" />
+              Validasi Barcode Spesimen
+            </h2>
+            <p className="text-xs text-[var(--color-muted)] mt-0.5">
+              Petugas aktif: <span className="font-semibold text-[var(--color-ink)]">{identity.actorName}</span>
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="specimen-order" className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
+            Order Target (Antrean Pre-Analitik)
+          </label>
+          <select
+            id="specimen-order"
+            disabled={submitting}
+            value={selectedOrder?.id ?? ''}
+            onChange={(e) => {
+              const found = preAnalyticOrders.find(
+                (o) => o.id === e.target.value
+              );
+              if (found) handleSelectOrder(found, false);
+            }}
+            className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
+          >
+            {!selectedOrder && preAnalyticOrders.length > 0 && <option value="">Pilih order pre-analitik</option>}
+            {preAnalyticOrders.length === 0 ? (
+              <option value="">Tidak ada order pre-analitik</option>
+            ) : (
+              preAnalyticOrders.map((order) => (
+                <option key={order.id} value={order.id}>
+                  {order.order_number} — {order.patient?.full_name ?? 'Pasien'} ({ORDER_STATUS_LABEL[order.status]})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
+        {selectedOrder && (
+          <div className="rounded-[var(--radius-control)] bg-[var(--color-paper)] border border-[var(--color-rule)] px-3.5 py-2.5 text-xs space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--color-muted)]">Pasien / No. RM</span>
+              <span className="font-semibold text-[var(--color-ink)] text-right">
+                {selectedOrder.patient?.full_name ?? 'Nama belum tersedia'} / {selectedOrder.patient?.mrn ?? 'RM belum tersedia'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--color-muted)]">Jenis Spesimen</span>
+              <span className="font-semibold text-[var(--color-ink)] text-right">
+                {activeSpecimenName}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--color-muted)]">Kode SNOMED CT</span>
+              <span className="font-mono font-semibold text-[var(--color-accent)]">
+                {activeSnomedCode}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="specimen-barcode-input"
+            className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
+          >
+            Scan / Input Barcode Spesimen
+          </label>
+          <div className="relative">
+            <Barcode className="h-4 w-4 text-[var(--color-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              id="specimen-barcode-input"
+              type="text"
+              value={barcodeInput}
+              ref={barcodeRef}
+              disabled={submitting}
+              autoComplete="off"
+              aria-describedby="scan-guide"
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => {
+                setBarcodeInput(e.target.value);
+                setValidationError(null);
+                setScanFeedback('');
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                if (!resolveScan() && barcodeInput.trim()) qualityRef.current?.focus();
+              }}
+              placeholder="Contoh: SPEC-2026-0003"
+              className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] pl-9 pr-3 text-sm font-mono text-[var(--color-ink)]"
+            />
+          </div>
+        </div>
+
+        <p id="scan-guide" className="text-xs text-[var(--color-muted)]">
+          Pindai nomor order atau barcode spesimen, lalu tekan Enter untuk melanjutkan validasi.
+        </p>
+
+        {/* Pratinjau Stiker Barcode Tabung */}
+        {selectedOrder && barcodeInput.trim() && !validationError && <div className="space-y-2 pt-1">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--color-muted)]">
+              Pratinjau Label Tabung Spesimen
+            </span>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="no-print text-xs font-semibold text-[var(--color-accent)] inline-flex items-center gap-1 cursor-pointer hover:underline"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Cetak label
+            </button>
+          </div>
+          <SpecimenBarcode
+            code={barcodeInput.trim() || 'SPEC-2026-0000'}
+            snomedCode={activeSnomedCode}
+            subtitle={
+              selectedOrder
+                ? `${selectedOrder.patient?.mrn ?? '-'} / ${selectedOrder.order_number}`
+                : 'Instalasi Patologi — Pre-Analitik'
+            }
+          />
+        </div>}
+
+        <div>
+          <label
+            htmlFor="specimen-status-select"
+            className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
+          >
+            Kualitas Spesimen
+          </label>
+          <select
+            id="specimen-status-select"
+            ref={qualityRef}
+            disabled={submitting}
+            value={specimenStatus}
+            onChange={(e) => {
+              setSpecimenStatus(e.target.value as SpecimenStatus);
+              setValidationError(null);
+            }}
+            className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
+          >
+            {SPECIMEN_STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {specimenStatus !== 'acceptable' && (
+          <div>
+            <label
+              htmlFor="specimen-rejection-reason"
+              className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
+            >
+              Alasan penolakan <span className="text-[var(--color-critical)]">(wajib)</span>
+            </label>
+            <textarea
+              id="specimen-rejection-reason"
+              disabled={submitting}
+              aria-invalid={Boolean(validationError && !rejectionReason.trim())}
+              rows={3}
+              required
+              value={rejectionReason}
+              onChange={(e) => {
+                setRejectionReason(e.target.value);
+                setValidationError(null);
+              }}
+              placeholder={
+                specimenStatus === 'rejected'
+                  ? 'Tuliskan alasan penolakan spesimen (mis. tabung bocor, identitas tidak sesuai, sampel membeku)...'
+                  : 'Catatan kondisi spesimen (mis. hemolisis ringan, volume < 1 mL)...'
+              }
+              className="w-full rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]"
+            />
+          </div>
+        )}
+
+        {validationError && (
+          <div role="alert" className="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] px-3 py-2.5 text-xs text-[var(--color-critical)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{validationError}</span>
+          </div>
+        )}
+
+        {scanFeedback && <p role="status" className="text-sm font-medium text-[var(--color-ink)]">{scanFeedback}</p>}
+        {acceptedOrderId && acceptedOrderId === selectedOrder?.id && (
+          <button
+            ref={acceptedActionRef}
+            type="button"
+            onClick={openAcceptedOrder}
+            disabled={submitting}
+            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] px-3 text-sm font-semibold text-[var(--color-accent)]"
+          >
+            Buka Input Hasil {selectedOrder.order_number}
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+
+        <p className="text-xs text-[var(--color-muted)]">
+          {isSupabaseConfigured ? 'Validasi dicatat di Supabase.' : 'Validasi dicatat untuk sesi demo ini.'}
+        </p>
+        <button
+          type="submit"
+          disabled={submitting || !selectedOrder}
+          className="w-full h-10 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <CheckCircle2 className="h-4 w-4" />
+          {submitting
+            ? 'Menyimpan ke API...'
+            : specimenStatus === 'rejected'
+              ? 'Tolak & Catat Spesimen'
+              : 'Simpan Validasi Spesimen'}
+        </button>
+      </form>
+
       {/* Kolom Kiri (7 cols): Antrean Order Pre-Analitik + Spesimen Terdaftar */}
-      <div className="lg:col-span-7 space-y-6">
+      <div className="min-w-0 lg:col-span-7 lg:col-start-1 lg:row-start-1 space-y-6 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--color-accent)]">
         <div className="card-elevated overflow-hidden">
           <div className="px-5 py-4 border-b border-[var(--color-rule)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -233,10 +503,11 @@ export function SpecimenTab({
                 Pilih order baru, order yang sudah menerima spesimen, atau order ditolak untuk pengambilan ulang.
               </p>
             </div>
-            <div className="relative w-full sm:w-56">
+            <div className="relative w-full sm:w-56 sm:shrink-0">
               <Search className="h-3.5 w-3.5 text-[var(--color-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
+                aria-label="Cari order pre-analitik"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari pasien, RM, order..."
@@ -262,6 +533,8 @@ export function SpecimenTab({
                   key={order.id}
                   type="button"
                   onClick={() => handleSelectOrder(order)}
+                  aria-pressed={isSelected}
+                  disabled={submitting}
                   className={cn(
                     'w-full text-left px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer',
                     isSelected
@@ -343,7 +616,7 @@ export function SpecimenTab({
               Riwayat Spesimen Terdaftar ({specimens.length})
             </h2>
             <span className="text-[11px] text-[var(--color-muted)]">
-              Klik untuk pratinjau barcode
+              Kualitas dan kelayakan
             </span>
           </div>
           <div className="divide-y divide-[var(--color-rule)]">
@@ -352,18 +625,7 @@ export function SpecimenTab({
               return (
                 <div
                   key={spec.id}
-                  onClick={() => {
-                    setBarcodeInput(spec.barcode);
-                    if (
-                      linkedOrder &&
-                      (linkedOrder.status === 'ordered' ||
-                        linkedOrder.status === 'specimen_collected')
-                    ) {
-                      handleSelectOrder(linkedOrder);
-                      setBarcodeInput(spec.barcode);
-                    }
-                  }}
-                  className="p-4 px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm hover:bg-[var(--color-paper)] cursor-pointer transition-colors"
+                  className="p-4 px-5 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-sm"
                 >
                   <div className="min-w-0">
                     <p className="font-mono font-semibold text-[var(--color-ink)]">
@@ -382,7 +644,7 @@ export function SpecimenTab({
                       </p>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] text-[var(--color-muted)] tabular-nums">
                       {formatDateTime(spec.received_at)}
                     </span>
@@ -409,188 +671,6 @@ export function SpecimenTab({
           </div>
         </div>
       </div>
-
-      {/* Kolom Kanan (5 cols): Form Scan/Input Barcode & Validasi Spesimen */}
-      <form
-        onSubmit={handleSubmit}
-        className="lg:col-span-5 card-elevated p-6 space-y-4"
-      >
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--color-rule)] pb-3.5">
-          <div>
-            <h2 className="text-base font-bold text-[var(--color-ink)] flex items-center gap-2">
-              <TestTube2 className="h-4 w-4 text-[var(--color-accent)]" />
-              Validasi Barcode Spesimen
-            </h2>
-            <p className="text-xs text-[var(--color-muted)] mt-0.5">
-              Petugas aktif: <span className="font-semibold text-[var(--color-ink)]">{identity.actorName}</span>
-            </p>
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-            Order Target (Antrean Pre-Analitik)
-          </label>
-          <select
-            value={selectedOrder?.id ?? ''}
-            onChange={(e) => {
-              const found = preAnalyticOrders.find(
-                (o) => o.id === e.target.value
-              );
-              if (found) handleSelectOrder(found);
-            }}
-            className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
-          >
-            {preAnalyticOrders.length === 0 ? (
-              <option value="">Tidak ada order pre-analitik</option>
-            ) : (
-              preAnalyticOrders.map((order) => (
-                <option key={order.id} value={order.id}>
-                  {order.order_number} — {order.patient?.full_name ?? 'Pasien'} ({order.status})
-                </option>
-              ))
-            )}
-          </select>
-        </div>
-
-        {selectedOrder && (
-          <div className="rounded-[var(--radius-control)] bg-[var(--color-paper)] border border-[var(--color-rule)] px-3.5 py-2.5 text-xs space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--color-muted)]">Jenis Spesimen</span>
-              <span className="font-semibold text-[var(--color-ink)] text-right">
-                {activeSpecimenName}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--color-muted)]">Kode SNOMED CT</span>
-              <span className="font-mono font-semibold text-[var(--color-accent)]">
-                {activeSnomedCode}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <div>
-          <label
-            htmlFor="specimen-barcode-input"
-            className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
-          >
-            Scan / Input Barcode Spesimen
-          </label>
-          <div className="relative">
-            <Barcode className="h-4 w-4 text-[var(--color-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              id="specimen-barcode-input"
-              type="text"
-              value={barcodeInput}
-              onChange={(e) => handleBarcodeChange(e.target.value)}
-              placeholder="Contoh: SPEC-2026-0003"
-              className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] pl-9 pr-3 text-sm font-mono text-[var(--color-ink)]"
-            />
-          </div>
-        </div>
-
-        {/* Pratinjau Stiker Barcode Tabung */}
-        <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[var(--color-muted)]">
-              Pratinjau Label Tabung Spesimen
-            </span>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="no-print text-xs font-semibold text-[var(--color-accent)] inline-flex items-center gap-1 cursor-pointer hover:underline"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Cetak label
-            </button>
-          </div>
-          <SpecimenBarcode
-            code={barcodeInput.trim() || 'SPEC-2026-0000'}
-            snomedCode={activeSnomedCode}
-            subtitle={
-              selectedOrder
-                ? `${selectedOrder.patient?.mrn ?? '-'} / ${selectedOrder.order_number}`
-                : 'Instalasi Patologi — Pre-Analitik'
-            }
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="specimen-status-select"
-            className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
-          >
-            Kualitas Spesimen
-          </label>
-          <select
-            id="specimen-status-select"
-            value={specimenStatus}
-            onChange={(e) => {
-              setSpecimenStatus(e.target.value as SpecimenStatus);
-              setValidationError(null);
-            }}
-            className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
-          >
-            {SPECIMEN_STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {specimenStatus !== 'acceptable' && (
-          <div>
-            <label
-              htmlFor="specimen-rejection-reason"
-              className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5"
-            >
-              Alasan penolakan <span className="text-[var(--color-critical)]">(wajib)</span>
-            </label>
-            <textarea
-              id="specimen-rejection-reason"
-              aria-invalid={Boolean(validationError && !rejectionReason.trim())}
-              rows={3}
-              required
-              value={rejectionReason}
-              onChange={(e) => {
-                setRejectionReason(e.target.value);
-                setValidationError(null);
-              }}
-              placeholder={
-                specimenStatus === 'rejected'
-                  ? 'Tuliskan alasan penolakan spesimen (mis. tabung bocor, identitas tidak sesuai, sampel membeku)...'
-                  : 'Catatan kondisi spesimen (mis. hemolisis ringan, volume < 1 mL)...'
-              }
-              className="w-full rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]"
-            />
-          </div>
-        )}
-
-        {validationError && (
-          <div role="alert" className="flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] px-3 py-2.5 text-xs text-[var(--color-critical)]">
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{validationError}</span>
-          </div>
-        )}
-
-        <p className="text-xs text-[var(--color-muted)]">
-          {isSupabaseConfigured ? 'Validasi dicatat di Supabase.' : 'Validasi dicatat untuk sesi demo ini.'}
-        </p>
-        <button
-          type="submit"
-          disabled={submitting || !selectedOrder}
-          className="w-full h-10 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          {submitting
-            ? 'Menyimpan ke API...'
-            : specimenStatus === 'rejected'
-              ? 'Tolak & Catat Spesimen'
-              : 'Simpan Validasi Spesimen'}
-        </button>
-      </form>
     </div>
   );
 }

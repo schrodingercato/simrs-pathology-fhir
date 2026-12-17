@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import { workbenchDemoSpecimens } from './SpecimenTab';
+import { clearAnalyticOrder, getPendingAnalyticOrder, workbenchDemoSpecimens } from './SpecimenTab';
 import { isEligibleSpecimen, isSignedOrder } from '@/app/api/lis/eligibility-client';
 import { parseNumericInput } from '@/app/api/lis/numeric-domain';
 import { cn } from '@/lib/utils';
@@ -83,13 +83,55 @@ function checkLisResponse(response: Response, payload: LisResponseError, fallbac
     : message);
 }
 
+const SLIDE_FORMATS = ['image/jpeg', 'image/png', 'image/webp'];
+const SLIDE_MAX_BYTES = 5 * 1024 * 1024;
+
+function resultDraftFrom(result?: LabResult) {
+  const synoptic = result?.synoptic_data;
+  return {
+    numericInput: result?.numeric_value != null ? String(result.numeric_value) : '',
+    histologicType: synoptic?.histologic_type ?? '',
+    nottinghamGrade: synoptic?.nottingham_grade ?? '',
+    tumorSizeCm: synoptic?.tumor_size_cm != null ? String(synoptic.tumor_size_cm) : '',
+    margins: synoptic?.margins ?? '',
+    lymphNodeStatus: synoptic?.lymph_node_status ?? '',
+    ptnmStage: synoptic?.ptnm_stage ?? '',
+    bethesdaCategory: synoptic?.bethesda_category ?? '',
+    ihcPanel: synoptic?.ihc_panel_recommended ?? [],
+    customIhcInput: '',
+    paResultSummary: result?.result_value ?? '',
+    paAbnormalFlag: result?.abnormal_flag ?? 'normal',
+    slideImageDataUrl: synoptic?.slide_image_data_url ?? '',
+    slideCaption: synoptic?.slide_caption ?? '',
+    pathologistNotes: result?.pathologist_notes ?? '',
+  };
+}
+
+type ResultDraft = ReturnType<typeof resultDraftFrom>;
+const resultDrafts = new Map<string, ResultDraft>();
+const lastAnalyticOrders = new Map<string, string>();
+
+function confirmDraftUnload(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+function updateDraftCache(key: string, draft: ResultDraft | undefined) {
+  if (draft) resultDrafts.set(key, draft);
+  else resultDrafts.delete(key);
+
+  if (resultDrafts.size) window.addEventListener('beforeunload', confirmDraftUnload);
+  else window.removeEventListener('beforeunload', confirmDraftUnload);
+}
+
 export function ResultEntryTab({
   orders,
   results,
   onResultSaved,
   onNotify,
 }: ResultEntryTabProps) {
-  const { currentRole, identity } = useUserRole();
+  const { currentRole, identity, accountEmail, mode } = useUserRole();
+  const draftOwner = JSON.stringify([mode, accountEmail ?? identity.actorName, currentRole]);
 
   const analyticOrders = orders;
   const [specimens, setSpecimens] = useState<Specimen[] | null>(null);
@@ -121,9 +163,19 @@ export function ResultEntryTab({
     return null;
   };
 
+  const [entryContext] = useState(() => getPendingAnalyticOrder(orders));
+  const orderContextRef = useRef<HTMLHeadingElement>(null);
+  const focusOrderContext = useRef(false);
+  useEffect(() => {
+    if (!entryContext) return;
+    clearAnalyticOrder();
+    orderContextRef.current?.focus();
+  }, [entryContext]);
+
   const [typeFilter, setTypeFilter] = useState<PathologyFilter>('all');
   const [selectedOrderId, setSelectedOrderId] = useState<string>(
     () =>
+      entryContext ?? analyticOrders.find((order) => order.id === lastAnalyticOrders.get(draftOwner))?.id ??
       analyticOrders.find(
         (o) =>
           o.status === 'specimen_collected' ||
@@ -142,6 +194,13 @@ export function ResultEntryTab({
   }, [analyticOrders, typeFilter]);
 
   const selectedOrder = filteredOrders.find((o) => o.id === selectedOrderId) ?? null;
+  useEffect(() => {
+    if (selectedOrderId) lastAnalyticOrders.set(draftOwner, selectedOrderId);
+    if (focusOrderContext.current) {
+      focusOrderContext.current = false;
+      orderContextRef.current?.focus();
+    }
+  }, [draftOwner, selectedOrderId]);
   const analyticBlock = selectedOrder ? getAnalyticBlock(selectedOrder) : null;
   const readOnly = Boolean(analyticBlock);
   const demoSpecimen = !isSupabaseConfigured && selectedOrder
@@ -153,66 +212,36 @@ export function ResultEntryTab({
     ? results.find((r) => r.order_id === selectedOrder.id)
     : undefined;
 
-  // State form Patologi Klinik (PK)
-  const [numericInput, setNumericInput] = useState<string>(() =>
-    existingResult?.numeric_value !== null &&
-    existingResult?.numeric_value !== undefined
-      ? String(existingResult.numeric_value)
-      : ''
+  const draftKey = selectedOrder ? draftOwner + selectedOrder.id : null;
+  const [draftBaseline, setDraftBaseline] = useState(() => resultDraftFrom(existingResult));
+  const [draft, setDraft] = useState(() =>
+    (draftKey && selectedOrder && !isSignedOrder(selectedOrder.status) ? resultDrafts.get(draftKey) : undefined) ?? draftBaseline
   );
+  const {
+    numericInput, histologicType, nottinghamGrade, tumorSizeCm, margins,
+    lymphNodeStatus, ptnmStage, bethesdaCategory, ihcPanel, customIhcInput,
+    paResultSummary, paAbnormalFlag, slideImageDataUrl, slideCaption, pathologistNotes,
+  } = draft;
+  const hasDraft = (Object.keys(draft) as Array<keyof ResultDraft>).some((key) =>
+    key === 'ihcPanel'
+      ? JSON.stringify(draft.ihcPanel) !== JSON.stringify(draftBaseline.ihcPanel)
+      : draft[key] !== draftBaseline[key]
+  );
+  useEffect(() => {
+    if (draftKey) updateDraftCache(draftKey, hasDraft ? draft : undefined);
+  }, [draftKey, hasDraft, draft]);
+
+  function updateDraft<K extends keyof ResultDraft>(field: K, value: ResultDraft[K]) {
+    setDraft((previous) => ({ ...previous, [field]: value }));
+  }
+
   const numericInputRef = useRef<HTMLInputElement>(null);
   const pendingReportId = useRef<string | null>(null);
   const [numericRequired, setNumericRequired] = useState(false);
-  const [simulatedReport, setSimulatedReport] =
-    useState<FHIRDiagnosticReport | null>(null);
+  const [simulatedReport, setSimulatedReport] = useState<FHIRDiagnosticReport | null>(null);
   const [showFhirPreview, setShowFhirPreview] = useState(false);
-
-  // State form Patologi Anatomi (PA Synoptic)
-  const [histologicType, setHistologicType] = useState<string>(
-    () => existingResult?.synoptic_data?.histologic_type ?? ''
-  );
-  const [nottinghamGrade, setNottinghamGrade] = useState<string>(
-    () => existingResult?.synoptic_data?.nottingham_grade ?? ''
-  );
-  const [tumorSizeCm, setTumorSizeCm] = useState<string>(() =>
-    existingResult?.synoptic_data?.tumor_size_cm !== undefined
-      ? String(existingResult.synoptic_data.tumor_size_cm)
-      : ''
-  );
-  const [margins, setMargins] = useState<string>(
-    () => existingResult?.synoptic_data?.margins ?? ''
-  );
-  const [lymphNodeStatus, setLymphNodeStatus] = useState<string>(
-    () => existingResult?.synoptic_data?.lymph_node_status ?? ''
-  );
-  const [ptnmStage, setPtnmStage] = useState<string>(
-    () => existingResult?.synoptic_data?.ptnm_stage ?? ''
-  );
-  const [bethesdaCategory, setBethesdaCategory] = useState<string>(
-    () => existingResult?.synoptic_data?.bethesda_category ?? ''
-  );
-  const [ihcPanel, setIhcPanel] = useState<string[]>(
-    () => existingResult?.synoptic_data?.ihc_panel_recommended ?? []
-  );
-  const [customIhcInput, setCustomIhcInput] = useState('');
-  const [paResultSummary, setPaResultSummary] = useState<string>(
-    () => existingResult?.result_value ?? ''
-  );
-  const [paAbnormalFlag, setPaAbnormalFlag] = useState<AbnormalFlag>(
-    () => existingResult?.abnormal_flag ?? 'normal'
-  );
-  const [slideImageDataUrl, setSlideImageDataUrl] = useState<string>(
-    () => existingResult?.synoptic_data?.slide_image_data_url ?? ''
-  );
-  const [slideCaption, setSlideCaption] = useState<string>(
-    () => existingResult?.synoptic_data?.slide_caption ?? ''
-  );
   const [uploadingSlide, setUploadingSlide] = useState(false);
-
-  // Catatan Patolog (shared PK & PA)
-  const [pathologistNotes, setPathologistNotes] = useState<string>(
-    () => existingResult?.pathologist_notes ?? ''
-  );
+  const [slideFeedback, setSlideFeedback] = useState<{ error: boolean; message: string } | null>(null);
 
   const [simulating, setSimulating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -296,6 +325,10 @@ export function ResultEntryTab({
       verified_at: null,
       version: (existingResult?.version ?? 0) + 1,
     };
+    const savedDraft = resultDraftFrom(result);
+    setDraft(savedDraft);
+    setDraftBaseline(savedDraft);
+    if (draftKey) updateDraftCache(draftKey, undefined);
     onResultSaved(result, json.order_status);
     setLisFeedback({
       action: 'save',
@@ -306,102 +339,82 @@ export function ResultEntryTab({
 
 
   const loadOrderIntoForm = (order: LabOrder) => {
-    if (order.id === selectedOrderId) return;
+    if (order.id === selectedOrderId) return true;
+    if (hasDraft && !window.confirm('Draf order ini tetap tersedia selama halaman terbuka. Pindah order?')) return false;
+
+    if (draftKey && hasDraft) updateDraftCache(draftKey, draft);
+    const baseline = resultDraftFrom(results.find((result) => result.order_id === order.id));
     setSelectedOrderId(order.id);
+    setDraftBaseline(baseline);
+    setDraft((isSignedOrder(order.status) ? undefined : resultDrafts.get(draftOwner + order.id)) ?? baseline);
     pendingReportId.current = null;
     setNumericRequired(false);
     setLisFeedback(null);
-    const res = results.find((r) => r.order_id === order.id);
-    setNumericInput(
-      res?.numeric_value !== null && res?.numeric_value !== undefined
-        ? String(res.numeric_value)
-        : ''
-    );
+    setSlideFeedback(null);
     setSimulatedReport(null);
     setShowFhirPreview(false);
-
-    setHistologicType(res?.synoptic_data?.histologic_type ?? '');
-    setNottinghamGrade(res?.synoptic_data?.nottingham_grade ?? '');
-    setTumorSizeCm(
-      res?.synoptic_data?.tumor_size_cm !== undefined
-        ? String(res.synoptic_data.tumor_size_cm)
-        : ''
-    );
-    setMargins(res?.synoptic_data?.margins ?? '');
-    setLymphNodeStatus(res?.synoptic_data?.lymph_node_status ?? '');
-    setPtnmStage(res?.synoptic_data?.ptnm_stage ?? '');
-    setBethesdaCategory(res?.synoptic_data?.bethesda_category ?? '');
-    setIhcPanel(res?.synoptic_data?.ihc_panel_recommended ?? []);
-    setPaResultSummary(res?.result_value ?? '');
-    setPaAbnormalFlag(res?.abnormal_flag ?? 'normal');
-    setSlideImageDataUrl(res?.synoptic_data?.slide_image_data_url ?? '');
-    setSlideCaption(res?.synoptic_data?.slide_caption ?? '');
-    setPathologistNotes(res?.pathologist_notes ?? '');
+    return true;
   };
 
-  const handleSlideFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      onNotify('error', 'File harus berupa gambar (.jpg, .png, atau .webp).');
+  const discardDraft = () => {
+    if (!window.confirm('Buang draf hasil untuk order ini?')) return;
+    setDraft(draftBaseline);
+    if (draftKey) updateDraftCache(draftKey, undefined);
+    setNumericRequired(false);
+    setSimulatedReport(null);
+    setShowFhirPreview(false);
+    setSlideFeedback(null);
+    setLisFeedback(null);
+  };
+
+  const handleSlideFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || readOnly || busy) return;
+    if (!SLIDE_FORMATS.includes(file.type)) {
+      setSlideFeedback({ error: true, message: 'Pilih foto berformat JPG, PNG, atau WebP.' });
+      return;
+    }
+    if (!file.size || file.size > SLIDE_MAX_BYTES) {
+      setSlideFeedback({ error: true, message: 'Ukuran foto harus lebih dari 0 dan maksimal 5 MB.' });
       return;
     }
 
     setUploadingSlide(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!rawUrl) {
-        setUploadingSlide(false);
-        return;
-      }
-      const img = new window.Image();
-      img.onload = () => {
-        const maxWidth = 960;
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.82);
-          setSlideImageDataUrl(compressed);
-          if (!slideCaption.trim()) {
-            setSlideCaption(`Preparat unggahan (${file.name})`);
-          }
-          onNotify(
-            'success',
-            `Foto preparat "${file.name}" siap disimpan bersama laporan sinoptik PA.`
-          );
-        }
-        setUploadingSlide(false);
-      };
-      img.onerror = () => {
-        setUploadingSlide(false);
-        onNotify('error', 'Gagal memproses gambar preparat.');
-      };
-      img.src = rawUrl;
-    };
-    reader.onerror = () => {
+    setSlideFeedback(null);
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas unavailable');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const preview = canvas.toDataURL('image/jpeg', 0.82);
+      if (!preview.startsWith('data:image/jpeg;base64,')) throw new Error('JPEG preview unavailable');
+      setDraft((previous) => ({ ...previous, slideImageDataUrl: preview, slideCaption: '' }));
+      setSlideFeedback({ error: false, message: 'Foto siap disimpan bersama laporan sinoptik.' });
+    } catch {
+      setSlideFeedback({ error: true, message: 'Foto gagal diproses. Periksa berkas lalu pilih kembali.' });
+    } finally {
+      bitmap?.close();
       setUploadingSlide(false);
-      onNotify('error', 'Gagal membaca file gambar.');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    }
   };
 
   const handleFilterChange = (nextFilter: PathologyFilter) => {
-    setTypeFilter(nextFilter);
-    const nextList =
-      nextFilter === 'all'
-        ? analyticOrders
-        : analyticOrders.filter(
-            (o) => o.loinc_test?.pathology_type === nextFilter
-          );
-    if (!nextList.some((o) => o.id === selectedOrderId) && nextList[0]) {
-      loadOrderIntoForm(nextList[0]);
+    const nextList = nextFilter === 'all' ? analyticOrders :
+      analyticOrders.filter((order) => order.loinc_test?.pathology_type === nextFilter);
+    if (!nextList.some((order) => order.id === selectedOrderId)) {
+      if (nextList[0] && !loadOrderIntoForm(nextList[0])) return;
+      if (!nextList.length && hasDraft &&
+        !window.confirm('Draf order ini tetap tersedia. Tampilkan filter tanpa order?')) return;
     }
+    setTypeFilter(nextFilter);
   };
 
   const isClinical =
@@ -446,7 +459,7 @@ export function ResultEntryTab({
       const json = (await response.json()) as SimulateResponse;
 
       if (json.numeric_value !== null && json.numeric_value !== undefined) {
-        setNumericInput(String(json.numeric_value));
+        updateDraft('numericInput', String(json.numeric_value));
         setNumericRequired(false);
       }
       setSimulatedReport(json.diagnosticReport);
@@ -562,20 +575,17 @@ export function ResultEntryTab({
   };
 
   const toggleIhcMarker = (marker: string) => {
-    setIhcPanel((prev) =>
-      prev.includes(marker)
-        ? prev.filter((item) => item !== marker)
-        : [...prev, marker]
-    );
+    updateDraft('ihcPanel', ihcPanel.includes(marker)
+      ? ihcPanel.filter((item) => item !== marker) : [...ihcPanel, marker]);
   };
 
   const addCustomIhcMarker = () => {
     const clean = customIhcInput.trim();
     if (!clean) return;
     if (!ihcPanel.includes(clean)) {
-      setIhcPanel((prev) => [...prev, clean]);
+      updateDraft('ihcPanel', [...ihcPanel, clean]);
     }
-    setCustomIhcInput('');
+    updateDraft('customIhcInput', '');
   };
 
   const synthesizePaSummary = () => {
@@ -588,7 +598,7 @@ export function ResultEntryTab({
     ].filter(Boolean);
 
     if (parts.length > 0) {
-      setPaResultSummary(`${parts.join(' — ')} (Preliminary)`);
+      updateDraft('paResultSummary', `${parts.join(' — ')} (Preliminary)`);
     }
   };
 
@@ -702,136 +712,32 @@ export function ResultEntryTab({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Kolom Kiri (5 cols): Daftar Order Analitik */}
-      <div className="lg:col-span-5 card-elevated overflow-hidden">
-        <div className="px-5 py-4 border-b border-[var(--color-rule)] space-y-3">
-          <div>
-            <h2 className="text-sm font-bold text-[var(--color-ink)]">
-              Pilih Order Pemeriksaan ({filteredOrders.length})
-            </h2>
-            <p className="text-xs text-[var(--color-muted)] mt-0.5">
-              Input hasil kuantitatif PK atau laporan sinoptik terstruktur PA.
-            </p>
-          </div>
-
-          <div className="inline-flex rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-paper)] p-0.5 text-xs">
-            {(
-              [
-                { id: 'all', label: 'Semua' },
-                { id: 'clinical', label: 'Patologi Klinik' },
-                { id: 'anatomical', label: 'Patologi Anatomi' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                disabled={busy}
-                onClick={() => handleFilterChange(tab.id)}
-                className={cn(
-                  'px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer',
-                  typeFilter === tab.id
-                    ? 'bg-[var(--color-surface)] text-[var(--color-accent)] shadow-xs'
-                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="divide-y divide-[var(--color-rule)] max-h-[640px] overflow-y-auto">
-          {filteredOrders.map((order) => {
-            const blocked = getAnalyticBlock(order);
-            const res = results.find((r) => r.order_id === order.id);
-            const isSelected = order.id === selectedOrder?.id;
-            const isPA = order.loinc_test?.pathology_type === 'anatomical';
-
-            return (
-              <button
-                key={order.id}
-                type="button"
-                disabled={busy}
-                onClick={() => loadOrderIntoForm(order)}
-                className={cn(
-                  'w-full text-left px-5 py-3.5 space-y-1.5 transition-colors cursor-pointer',
-                  isSelected
-                    ? 'bg-[var(--color-accent-soft)]/70'
-                    : 'hover:bg-[var(--color-paper)]'
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-bold text-[var(--color-ink)]">
-                    {order.order_number}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={cn(
-                        'px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-semibold border',
-                        isPA
-                          ? 'bg-violet-50 text-violet-800 border-violet-200'
-                          : 'bg-sky-50 text-sky-800 border-sky-200'
-                      )}
-                    >
-                      {isPA ? 'PA' : 'PK'}
-                    </span>
-                    <span
-                      className={cn(
-                        'px-2 py-0.5 rounded-full text-[11px] font-medium border',
-                        ORDER_STATUS_BADGE[order.status]
-                      )}
-                    >
-                      Order {ORDER_STATUS_LABEL[order.status]}
-                    </span>
-                  </div>
-                </div>
-
-                <p className="text-sm font-semibold text-[var(--color-ink)] truncate">
-                  {order.patient?.full_name ?? 'Pasien'}{' '}
-                  <span className="font-mono text-xs font-normal text-[var(--color-muted)]">
-                    ({order.patient?.mrn ?? '-'})
-                  </span>
-                </p>
-
-                <p className="text-xs text-[var(--color-ink-2)] truncate">
-                  {order.loinc_code} — {order.loinc_test?.test_name ?? '-'}
-                </p>
-
-                <p className="text-xs font-medium text-[var(--color-ink-2)]">
-                  {isSignedOrder(order.status) ? 'Hasil baca-saja' : blocked ? 'Analitik belum siap' : 'Layak analitik'}
-                </p>
-
-                {res && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-xs font-mono text-[var(--color-ink)] truncate">
-                      {res.result_value}
-                    </span>
-                    <span
-                      className={cn(
-                        'px-2 py-0.5 rounded-full text-[10px] border shrink-0',
-                        ABNORMAL_FLAG_BADGE[res.abnormal_flag]
-                      )}
-                    >
-                      {ABNORMAL_FLAG_LABEL[res.abnormal_flag]}
-                    </span>
-                  </div>
-                )}
-              </button>
-            );
-          })}
-
-          {filteredOrders.length === 0 && (
-            <div className="px-5 py-10 text-center text-xs text-[var(--color-muted)]">
-              Tidak ada order pada filter ini.
-            </div>
-          )}
-        </div>
-      </div>
-
       {/* Kolom Kanan (7 cols): Form Analitik PK atau PA */}
-      <div className="lg:col-span-7">
+      <div className="min-w-0 lg:col-span-7 lg:col-start-6 lg:row-start-1 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--color-accent)]">
+        <div className="card-elevated px-4 py-3 mb-3 lg:hidden">
+          <label htmlFor="analytic-order-select" className="block mb-1.5 text-xs font-semibold text-[var(--color-ink)]">Order pemeriksaan</label>
+          <select
+            id="analytic-order-select"
+            value={selectedOrder?.id ?? ''}
+            disabled={busy}
+            onChange={(event) => {
+              const order = filteredOrders.find((item) => item.id === event.target.value);
+              if (order) loadOrderIntoForm(order);
+            }}
+            className="min-w-0 w-full min-h-11 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-2 text-sm text-[var(--color-ink)]"
+          >
+            {!selectedOrder && <option value="" disabled>Pilih order pemeriksaan</option>}
+            {filteredOrders.map((order) => (
+              <option key={order.id} value={order.id}>{order.order_number} / {order.patient?.full_name ?? 'Pasien'}</option>
+            ))}
+          </select>
+        </div>
         {selectedOrder && (
-          <dl className="card-elevated grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3 mb-3 text-xs break-words">
+          <section className="card-elevated px-4 py-3 mb-3" aria-labelledby="analytic-context">
+            <h2 id="analytic-context" ref={orderContextRef} tabIndex={-1} className="mb-2 text-sm font-bold text-[var(--color-ink)]">
+              {selectedOrder.loinc_test?.test_name ?? selectedOrder.loinc_code}
+            </h2>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs break-words">
             <div>
               <dt className="text-[var(--color-muted)]">Order</dt>
               <dd className="font-semibold text-[var(--color-ink)]">
@@ -857,7 +763,14 @@ export function ResultEntryTab({
                 {isSupabaseConfigured ? 'Supabase melalui LIS (memerlukan sesi Auth)' : 'Sesi demo di Workbench'}
               </dd>
             </div>
-          </dl>
+            </dl>
+            {hasDraft && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-rule)] pt-2">
+                <p role="status" className="text-xs font-medium text-[var(--color-ink-2)]">Ada draf hasil yang belum disimpan.</p>
+                <button type="button" disabled={busy} onClick={discardDraft} className="min-h-9 text-xs font-semibold text-[var(--color-ink-2)] underline">Buang draf</button>
+              </div>
+            )}
+          </section>
         )}
         {analyticBlock && (
           <p role="status" className="card-elevated px-4 py-3 mb-3 text-sm text-[var(--color-ink)]">
@@ -871,7 +784,7 @@ export function ResultEntryTab({
         ) : isClinical ? (
           <form
             onSubmit={handleSaveClinicalResult}
-            className="card-elevated p-6"
+            className="card-elevated p-4 sm:p-6"
           >
             <fieldset disabled={readOnly || busy} className="min-w-0 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[var(--color-rule)] pb-4">
@@ -935,8 +848,8 @@ export function ResultEntryTab({
                 )}
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <div className="relative flex-1">
+              <div className="flex flex-wrap gap-2.5">
+                <div className="relative w-full">
                   <input
                     id="pk-numeric-input"
                     ref={numericInputRef}
@@ -946,7 +859,7 @@ export function ResultEntryTab({
                     aria-describedby={numericError ? 'pk-numeric-error' : undefined}
                     value={numericInput}
                     onChange={(e) => {
-                      setNumericInput(e.target.value);
+                      updateDraft('numericInput', e.target.value);
                       setNumericRequired(false);
                       setSimulatedReport(null);
                     }}
@@ -1015,7 +928,7 @@ export function ResultEntryTab({
                 id="pk-notes-input"
                 rows={3}
                 value={pathologistNotes}
-                onChange={(e) => setPathologistNotes(e.target.value)}
+                onChange={(e) => updateDraft('pathologistNotes', e.target.value)}
                 placeholder="Catatan kualitas pemeriksaan, pengenceran, atau pesan klinis..."
                 className="w-full rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]"
               />
@@ -1025,6 +938,8 @@ export function ResultEntryTab({
               <div className="space-y-2">
                 <button
                   type="button"
+                  aria-expanded={showFhirPreview}
+                  aria-controls={showFhirPreview ? 'pk-fhir-preview' : undefined}
                   onClick={() => setShowFhirPreview((prev) => !prev)}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-accent)] cursor-pointer hover:underline"
                 >
@@ -1034,7 +949,7 @@ export function ResultEntryTab({
                     : 'Lihat Payload FHIR DiagnosticReport dari Analyzer'}
                 </button>
                 {showFhirPreview && (
-                  <pre className="rounded-lg bg-slate-900 text-slate-100 p-3.5 text-[11px] font-mono overflow-x-auto max-h-56">
+                  <pre id="pk-fhir-preview" tabIndex={0} className="rounded-lg bg-slate-900 text-slate-100 p-3.5 text-[11px] font-mono overflow-x-auto max-h-56">
                     {JSON.stringify(simulatedReport, null, 2)}
                   </pre>
                 )}
@@ -1042,7 +957,7 @@ export function ResultEntryTab({
             )}
 
             {lisFeedback?.action === 'save' && requestFeedback}
-            <div className="flex justify-end pt-2 border-t border-[var(--color-rule)]">
+            <div className="flex justify-end pt-2 border-t border-[var(--color-rule)] [&>button]:w-full sm:[&>button]:w-auto">
               <button
                 type="submit"
                 disabled={saving}
@@ -1057,7 +972,7 @@ export function ResultEntryTab({
         ) : (
           <form
             onSubmit={handleSaveAnatomicalResult}
-            className="card-elevated p-6"
+            className="card-elevated p-4 sm:p-6"
           >
             <fieldset disabled={readOnly || busy} className="min-w-0 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[var(--color-rule)] pb-4">
@@ -1065,7 +980,7 @@ export function ResultEntryTab({
                 <div className="flex items-center gap-2">
                   <Microscope className="h-4 w-4 text-[var(--color-accent)]" />
                   <h2 className="text-base font-bold text-[var(--color-ink)]">
-                    Patologi Anatomi (Synoptic Report &amp; Slide H&amp;E)
+                    Laporan sinoptik patologi anatomi
                   </h2>
                 </div>
               </div>
@@ -1074,178 +989,129 @@ export function ResultEntryTab({
               </span>
             </div>
 
-            {/* Pratinjau & Unggah Foto Preparat Mikroskopis H&E */}
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-[var(--color-ink-2)]">
-                  Foto Preparat Mikroskopis (Patologi Anatomi)
-                </p>
-                <div className="flex items-center gap-2">
-                  <label className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingSlide
-                        ? 'Memproses...'
-                        : 'Unggah Foto Preparat'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={handleSlideFileChange}
-                      className="sr-only"
-                    />
-                  </label>
-                  {slideImageDataUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSlideImageDataUrl('');
-                        setSlideCaption('');
-                      }}
-                      className="h-8 px-2.5 rounded-[var(--radius-control)] border border-[var(--color-rule)] text-xs text-[var(--color-muted)] hover:text-[var(--color-critical)] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Pakai Contoh
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="relative h-48 w-full rounded-lg overflow-hidden border border-[var(--color-rule)] bg-[var(--color-paper)]">
-                <Image
-                  src={slideImageDataUrl || '/images/histopathology-breast.jpg'}
-                  alt="Slide mikroskopis histopatologi biopsi jaringan pulasan H&E"
-                  fill
-                  unoptimized={Boolean(slideImageDataUrl.startsWith('data:'))}
-                  sizes="(max-width: 1024px) 100vw, 560px"
-                  className="object-cover"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
-                <input
-                  type="text"
-                  value={slideCaption}
-                  onChange={(e) => setSlideCaption(e.target.value)}
-                  placeholder="Keterangan preparat (misal: Pulasan H&E, pembesaran 200x)"
-                  className="w-full h-9 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-ink)]"
-                />
-                <p className="text-[11px] text-[var(--color-muted)]">
-                  {slideImageDataUrl
-                    ? 'Foto unggahan aktif (akan ikut tampil di Dashboard & cetak PDF).'
-                    : 'Menampilkan contoh bawaan. Unggah foto mikroskop untuk menggantinya.'}
-                </p>
-              </div>
-            </div>
-
-            {/* Form Synoptic Report Terstruktur (JSONB synoptic_data) */}
+            <section aria-labelledby="pa-findings" className="space-y-3">
+              <h3 id="pa-findings" className="text-sm font-bold text-[var(--color-ink)]">Temuan histopatologi</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Histologic Type
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-histology">
+                  Jenis histologis
                 </label>
                 <input
                   type="text"
+                  id="pa-histology"
                   value={histologicType}
-                  onChange={(e) => setHistologicType(e.target.value)}
+                  onChange={(e) => updateDraft('histologicType', e.target.value)}
                   placeholder="Contoh: Invasive Carcinoma of No Special Type (NST)"
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Nottingham Grade
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-grade">
+                  Grade Nottingham
                 </label>
                 <input
                   type="text"
+                  id="pa-grade"
                   value={nottinghamGrade}
-                  onChange={(e) => setNottinghamGrade(e.target.value)}
+                  onChange={(e) => updateDraft('nottinghamGrade', e.target.value)}
                   placeholder="Contoh: Grade 2 (Score 6/9)"
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Tumor Size (cm)
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-size">
+                  Ukuran tumor (cm)
                 </label>
                 <input
                   type="number"
                   step="0.1"
                   min="0"
+                  id="pa-size"
                   value={tumorSizeCm}
-                  onChange={(e) => setTumorSizeCm(e.target.value)}
+                  onChange={(e) => updateDraft('tumorSizeCm', e.target.value)}
                   placeholder="Contoh: 2.4"
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm font-mono text-[var(--color-ink)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Surgical Margins
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-margins">
+                  Margin bedah
                 </label>
                 <input
                   type="text"
+                  id="pa-margins"
                   value={margins}
-                  onChange={(e) => setMargins(e.target.value)}
+                  onChange={(e) => updateDraft('margins', e.target.value)}
                   placeholder="Contoh: Negatif (jarak terdekat 3 mm)"
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  pTNM Stage
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-bethesda">
+                  Kategori Bethesda (sitologi)
                 </label>
                 <input
                   type="text"
+                  id="pa-bethesda"
+                  value={bethesdaCategory}
+                  onChange={(e) => updateDraft('bethesdaCategory', e.target.value)}
+                  placeholder="Opsional untuk Pap Smear / FNAB"
+                  className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
+                />
+              </div>
+            </div>
+            </section>
+
+            <section aria-labelledby="pa-staging" className="space-y-3 border-t border-[var(--color-rule)] pt-4">
+              <h3 id="pa-staging" className="text-sm font-bold text-[var(--color-ink)]">Stadium dan imunohistokimia</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-stage">
+                  Stadium pTNM
+                </label>
+                <input
+                  type="text"
+                  id="pa-stage"
                   value={ptnmStage}
-                  onChange={(e) => setPtnmStage(e.target.value)}
+                  onChange={(e) => updateDraft('ptnmStage', e.target.value)}
                   placeholder="Contoh: pT2 N0 M0"
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm font-mono text-[var(--color-ink)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Lymph Node Status
+                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5" htmlFor="pa-nodes">
+                  Status kelenjar getah bening
                 </label>
                 <input
                   type="text"
+                  id="pa-nodes"
                   value={lymphNodeStatus}
-                  onChange={(e) => setLymphNodeStatus(e.target.value)}
+                  onChange={(e) => updateDraft('lymphNodeStatus', e.target.value)}
                   placeholder="Contoh: 0/12 KGB positif (pN0)"
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Kategori Bethesda (Sitologi)
-                </label>
-                <input
-                  type="text"
-                  value={bethesdaCategory}
-                  onChange={(e) => setBethesdaCategory(e.target.value)}
-                  placeholder="Opsional untuk Pap Smear / FNAB"
-                  className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
-                />
-              </div>
-            </div>
 
+              </div>
             {/* IHC Panel Selector */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)]">
-                IHC Panel (Imunohistokimia)
-              </label>
-              <div className="flex flex-wrap gap-2">
+              <p id="pa-ihc-label" className="text-xs font-semibold text-[var(--color-ink-2)]">
+                Panel imunohistokimia (IHK)
+              </p>
+              <div role="group" aria-labelledby="pa-ihc-label" className="flex flex-wrap gap-2">
                 {IHC_PANEL_OPTIONS.map((marker) => {
                   const selected = ihcPanel.includes(marker);
                   return (
                     <button
                       key={marker}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => toggleIhcMarker(marker)}
                       className={cn(
                         'px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer',
@@ -1267,6 +1133,7 @@ export function ResultEntryTab({
                     <button
                       key={custom}
                       type="button"
+                      aria-label={"Hapus marker " + custom}
                       onClick={() => toggleIhcMarker(custom)}
                       className="px-3 py-1 rounded-full text-xs font-semibold border bg-[var(--color-accent)] text-white border-[var(--color-accent)] cursor-pointer"
                     >
@@ -1277,10 +1144,16 @@ export function ResultEntryTab({
               <div className="flex gap-2 pt-1">
                 <input
                   type="text"
+                  aria-label="Marker IHK tambahan"
                   value={customIhcInput}
-                  onChange={(e) => setCustomIhcInput(e.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    addCustomIhcMarker();
+                  }}
+                  onChange={(e) => updateDraft('customIhcInput', e.target.value)}
                   placeholder="Tambah marker IHK lain (mis. GATA3, TTF-1)..."
-                  className="flex-1 h-9 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-ink)]"
+                  className="min-w-0 flex-1 h-10 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-ink)]"
                 />
                 <button
                   type="button"
@@ -1293,12 +1166,88 @@ export function ResultEntryTab({
               </div>
             </div>
 
+            </section>
+
+            <section id="pa-report-panel" aria-labelledby="pa-report" className="scroll-mt-20 space-y-4 border-t border-[var(--color-rule)] pt-4">
+              <h3 id="pa-report" className="text-sm font-bold text-[var(--color-ink)]">Preparat H&E dan ringkasan</h3>
+              <div className="rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-paper)] p-3 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-[var(--color-ink)]">Foto preparat H&E</p>
+                    <p id="pa-slide-guide" className="text-xs text-[var(--color-muted)]">JPG, PNG, atau WebP. Maksimal 5 MB.</p>
+                  </div>
+                  {slideImageDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraft((previous) => ({ ...previous, slideImageDataUrl: '', slideCaption: '' }));
+                        setSlideFeedback(null);
+                      }}
+                      className="min-h-10 px-2 text-xs font-semibold text-[var(--color-ink-2)] inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Hapus foto
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    id="pa-slide"
+                    type="file"
+                    accept={SLIDE_FORMATS.join(',')}
+                    aria-describedby="pa-slide-guide pa-slide-state"
+                    onChange={handleSlideFileChange}
+                    className="peer sr-only"
+                  />
+                  <label
+                    htmlFor="pa-slide"
+                    className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] px-3 text-xs font-semibold text-[var(--color-accent)] peer-disabled:cursor-not-allowed peer-disabled:opacity-60 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--color-accent)]"
+                  >
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    {slideImageDataUrl ? 'Ganti foto preparat' : 'Pilih foto preparat'}
+                  </label>
+                </div>
+                {uploadingSlide && <p role="status" className="text-xs text-[var(--color-muted)]">Memproses foto…</p>}
+                {slideFeedback && (
+                  <p role={slideFeedback.error ? 'alert' : 'status'} className="text-xs font-medium text-[var(--color-ink)]">
+                    {slideFeedback.message}
+                  </p>
+                )}
+                <figure>
+                  <div className="relative h-44 sm:h-52 rounded-[var(--radius-control)] overflow-hidden border border-[var(--color-rule)] bg-[var(--color-surface)]">
+                    <Image
+                      src={slideImageDataUrl || '/images/histopathology-breast.jpg'}
+                      alt={slideImageDataUrl ? 'Pratinjau foto preparat H&E' : 'Contoh foto preparat histopatologi H&E'}
+                      fill
+                      unoptimized={Boolean(slideImageDataUrl)}
+                      sizes="(max-width: 1024px) 100vw, 560px"
+                      className="object-contain"
+                    />
+                  </div>
+                  <figcaption id="pa-slide-state" className="mt-1.5 text-xs text-[var(--color-muted)]">
+                    {slideImageDataUrl ? 'Pratinjau foto laporan' : 'Foto contoh bawaan'}
+                  </figcaption>
+                </figure>
+                {slideImageDataUrl && (
+                  <div>
+                    <label htmlFor="pa-slide-caption" className="block mb-1.5 text-xs font-semibold text-[var(--color-ink-2)]">Keterangan foto</label>
+                    <input
+                      id="pa-slide-caption"
+                      type="text"
+                      value={slideCaption}
+                      onChange={(event) => updateDraft('slideCaption', event.target.value)}
+                      placeholder="Contoh: Pulasan H&E, pembesaran 200×"
+                      className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
+                    />
+                  </div>
+                )}
+              </div>
             {/* Kesimpulan & Abnormal Flag */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[var(--color-rule)]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-[var(--color-ink-2)]">
-                    Ringkasan Diagnosis (result_value)
+                  <label htmlFor="pa-summary" className="block text-xs font-semibold text-[var(--color-ink-2)]">
+                    Ringkasan diagnosis
                   </label>
                   <button
                     type="button"
@@ -1311,21 +1260,23 @@ export function ResultEntryTab({
                 </div>
                 <input
                   type="text"
+                  id="pa-summary"
                   value={paResultSummary}
-                  onChange={(e) => setPaResultSummary(e.target.value)}
+                  onChange={(e) => updateDraft('paResultSummary', e.target.value)}
                   placeholder="Ringkasan diagnosis Patologi Anatomi..."
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                  Interpretasi Flag
+                <label htmlFor="pa-interpretation" className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
+                  Interpretasi hasil
                 </label>
                 <select
+                  id="pa-interpretation"
                   value={paAbnormalFlag}
                   onChange={(e) =>
-                    setPaAbnormalFlag(e.target.value as AbnormalFlag)
+                    updateDraft('paAbnormalFlag', e.target.value as AbnormalFlag)
                   }
                   className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
                 >
@@ -1338,20 +1289,23 @@ export function ResultEntryTab({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
-                Catatan Mikroskopis &amp; Rekomendasi Patolog
+              <label htmlFor="pa-notes" className="block text-xs font-semibold text-[var(--color-ink-2)] mb-1.5">
+                Catatan mikroskopis dan rekomendasi patolog
               </label>
               <textarea
+                id="pa-notes"
                 rows={3}
                 value={pathologistNotes}
-                onChange={(e) => setPathologistNotes(e.target.value)}
+                onChange={(e) => updateDraft('pathologistNotes', e.target.value)}
                 placeholder="Deskripsi makroskopis/mikroskopis atau rekomendasi pulasan lanjutan..."
                 className="w-full rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]"
               />
             </div>
 
+            </section>
+
             {lisFeedback?.action === 'save' && requestFeedback}
-            <div className="flex justify-end pt-2 border-t border-[var(--color-rule)]">
+            <div className="flex justify-end pt-2 border-t border-[var(--color-rule)] [&>button]:w-full sm:[&>button]:w-auto">
               <button
                 type="submit"
                 disabled={saving}
@@ -1364,6 +1318,135 @@ export function ResultEntryTab({
             </fieldset>
           </form>
         )}
+      </div>
+
+      {/* Kolom Kiri (5 cols): Daftar Order Analitik */}
+      <div className="min-w-0 lg:col-span-5 lg:col-start-1 lg:row-start-1 card-elevated overflow-hidden [&_:focus-visible]:outline-2 [&_:focus-visible]:-outline-offset-2 [&_:focus-visible]:outline-[var(--color-accent)]">
+        <div className="px-5 py-4 border-b border-[var(--color-rule)] space-y-3">
+          <div>
+            <h2 className="text-sm font-bold text-[var(--color-ink)]">
+              Pilih Order Pemeriksaan ({filteredOrders.length})
+            </h2>
+          </div>
+
+          <div role="group" aria-label="Filter jenis patologi" className="inline-flex flex-wrap rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-paper)] p-0.5 text-xs">
+            {(
+              [
+                { id: 'all', label: 'Semua' },
+                { id: 'clinical', label: 'Patologi Klinik' },
+                { id: 'anatomical', label: 'Patologi Anatomi' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                disabled={busy}
+                aria-pressed={typeFilter === tab.id}
+                onClick={() => handleFilterChange(tab.id)}
+                className={cn(
+                  'px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer',
+                  typeFilter === tab.id
+                    ? 'bg-[var(--color-surface)] text-[var(--color-accent)] shadow-xs'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="divide-y divide-[var(--color-rule)] max-h-[640px] overflow-y-auto">
+          {filteredOrders.map((order) => {
+            const blocked = getAnalyticBlock(order);
+            const res = results.find((r) => r.order_id === order.id);
+            const isSelected = order.id === selectedOrder?.id;
+            const isPA = order.loinc_test?.pathology_type === 'anatomical';
+
+            return (
+              <button
+                key={order.id}
+                type="button"
+                disabled={busy}
+                aria-pressed={isSelected}
+                onClick={() => {
+                  if (isSelected) orderContextRef.current?.focus();
+                  else if (loadOrderIntoForm(order)) focusOrderContext.current = true;
+                }}
+                className={cn(
+                  'w-full text-left px-5 py-3.5 space-y-1.5 transition-colors cursor-pointer',
+                  isSelected
+                    ? 'bg-[var(--color-accent-soft)]/70'
+                    : 'hover:bg-[var(--color-paper)]'
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-bold text-[var(--color-ink)]">
+                    {order.order_number}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-semibold border',
+                        isPA
+                          ? 'bg-violet-50 text-violet-800 border-violet-200'
+                          : 'bg-sky-50 text-sky-800 border-sky-200'
+                      )}
+                    >
+                      {isPA ? 'PA' : 'PK'}
+                    </span>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[11px] font-medium border',
+                        ORDER_STATUS_BADGE[order.status]
+                      )}
+                    >
+                      Order {ORDER_STATUS_LABEL[order.status]}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-sm font-semibold text-[var(--color-ink)] truncate">
+                  {order.patient?.full_name ?? 'Pasien'}{' '}
+                  <span className="font-mono text-xs font-normal text-[var(--color-muted)]">
+                    ({order.patient?.mrn ?? '-'})
+                  </span>
+                </p>
+
+                <p className="text-xs text-[var(--color-ink-2)] truncate">
+                  {order.loinc_code} — {order.loinc_test?.test_name ?? '-'}
+                </p>
+
+                <p className="text-xs font-medium text-[var(--color-ink-2)]">
+                  {isSignedOrder(order.status) ? 'Hasil baca-saja' : blocked ? 'Analitik belum siap' : 'Layak analitik'}
+                  {(isSelected ? hasDraft : resultDrafts.has(draftOwner + order.id)) && ' / Ada draf'}
+                </p>
+
+                {res && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-xs font-mono text-[var(--color-ink)] truncate">
+                      {res.result_value}
+                    </span>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[10px] border shrink-0',
+                        ABNORMAL_FLAG_BADGE[res.abnormal_flag]
+                      )}
+                    >
+                      {ABNORMAL_FLAG_LABEL[res.abnormal_flag]}
+                    </span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
+
+          {filteredOrders.length === 0 && (
+            <div className="px-5 py-10 text-center text-xs text-[var(--color-muted)]">
+              Tidak ada order pada filter ini.
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
