@@ -5,10 +5,12 @@ import Image from 'next/image';
 import {
   ArrowDown,
   ArrowRight,
+  Building2,
   Check,
   Database,
   FlaskConical,
   LogIn,
+  Network,
   ShieldCheck,
   Stethoscope,
   UserPlus,
@@ -47,6 +49,11 @@ const ROLE_OPTIONS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
+    role: 'Admin SIMRS',
+    summary: 'Host alur sistem, pendaftaran pasien, dan ringkasan operasional.',
+    icon: Building2,
+  },
+  {
     role: 'Dokter Pengirim',
     summary: 'Permintaan pemeriksaan CPOE, riwayat hasil, dan cetak PDF.',
     icon: Stethoscope,
@@ -60,6 +67,11 @@ const ROLE_OPTIONS: Array<{
     role: 'Dokter Spesialis Patologi',
     summary: 'Verifikasi laporan PK/PA serta otorisasi sign-off final.',
     icon: ShieldCheck,
+  },
+  {
+    role: 'IT RS / Interoperabilitas',
+    summary: 'Sinkronisasi HL7 FHIR R4, SATUSEHAT Kemenkes RI, dan audit trail.',
+    icon: Network,
   },
 ];
 
@@ -369,7 +381,7 @@ export function HospitalStoryLanding() {
               <span>Akses Cepat Mode Simulasi</span>
             </div>
 
-            <fieldset className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <fieldset className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               <legend className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
                 Pilih Peran Praktisi
               </legend>

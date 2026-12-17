@@ -12,6 +12,8 @@ import {
   Microscope,
   Plus,
   Save,
+  Trash2,
+  Upload,
   Zap,
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
@@ -154,6 +156,13 @@ export function ResultEntryTab({
   const [paAbnormalFlag, setPaAbnormalFlag] = useState<AbnormalFlag>(
     () => existingResult?.abnormal_flag ?? 'normal'
   );
+  const [slideImageDataUrl, setSlideImageDataUrl] = useState<string>(
+    () => existingResult?.synoptic_data?.slide_image_data_url ?? ''
+  );
+  const [slideCaption, setSlideCaption] = useState<string>(
+    () => existingResult?.synoptic_data?.slide_caption ?? ''
+  );
+  const [uploadingSlide, setUploadingSlide] = useState(false);
 
   // Catatan Patolog (shared PK & PA)
   const [pathologistNotes, setPathologistNotes] = useState<string>(
@@ -189,7 +198,61 @@ export function ResultEntryTab({
     setIhcPanel(res?.synoptic_data?.ihc_panel_recommended ?? []);
     setPaResultSummary(res?.result_value ?? '');
     setPaAbnormalFlag(res?.abnormal_flag ?? 'normal');
+    setSlideImageDataUrl(res?.synoptic_data?.slide_image_data_url ?? '');
+    setSlideCaption(res?.synoptic_data?.slide_caption ?? '');
     setPathologistNotes(res?.pathologist_notes ?? '');
+  };
+
+  const handleSlideFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('error', 'File harus berupa gambar (.jpg, .png, atau .webp).');
+      return;
+    }
+
+    setUploadingSlide(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) {
+        setUploadingSlide(false);
+        return;
+      }
+      const img = new window.Image();
+      img.onload = () => {
+        const maxWidth = 960;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.82);
+          setSlideImageDataUrl(compressed);
+          if (!slideCaption.trim()) {
+            setSlideCaption(`Preparat unggahan (${file.name})`);
+          }
+          onNotify(
+            'success',
+            `Foto preparat "${file.name}" siap disimpan bersama laporan sinoptik PA.`
+          );
+        }
+        setUploadingSlide(false);
+      };
+      img.onerror = () => {
+        setUploadingSlide(false);
+        onNotify('error', 'Gagal memproses gambar preparat.');
+      };
+      img.src = rawUrl;
+    };
+    reader.onerror = () => {
+      setUploadingSlide(false);
+      onNotify('error', 'Gagal membaca file gambar.');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleFilterChange = (nextFilter: PathologyFilter) => {
@@ -518,6 +581,12 @@ export function ResultEntryTab({
     if (bethesdaCategory.trim())
       synopticPayload.bethesda_category = bethesdaCategory.trim();
     if (ihcPanel.length > 0) synopticPayload.ihc_panel_recommended = ihcPanel;
+    if (slideImageDataUrl) {
+      synopticPayload.slide_image_data_url = slideImageDataUrl;
+    }
+    if (slideCaption.trim()) {
+      synopticPayload.slide_caption = slideCaption.trim();
+    }
 
     if (Object.keys(synopticPayload).length === 0 && !paResultSummary.trim()) {
       onNotify(
@@ -974,22 +1043,68 @@ export function ResultEntryTab({
               </span>
             </div>
 
-            {/* Pratinjau Slide H&E */}
-            <div className="space-y-1.5">
-              <div className="relative h-44 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
+            {/* Pratinjau & Unggah Foto Preparat Mikroskopis H&E */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[var(--color-ink-2)]">
+                  Foto Preparat Mikroskopis (Patologi Anatomi)
+                </p>
+                <div className="flex items-center gap-2">
+                  <label className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>
+                      {uploadingSlide
+                        ? 'Memproses...'
+                        : 'Unggah Foto Preparat'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleSlideFileChange}
+                      className="sr-only"
+                    />
+                  </label>
+                  {slideImageDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSlideImageDataUrl('');
+                        setSlideCaption('');
+                      }}
+                      className="h-8 px-2.5 rounded-[var(--radius-control)] border border-[var(--color-rule)] text-xs text-[var(--color-muted)] hover:text-[var(--color-critical)] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Pakai Contoh
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="relative h-48 w-full rounded-lg overflow-hidden border border-[var(--color-rule)] bg-[var(--color-paper)]">
                 <Image
-                  src="/images/histopathology-breast.jpg"
+                  src={slideImageDataUrl || '/images/histopathology-breast.jpg'}
                   alt="Slide mikroskopis histopatologi biopsi jaringan pulasan H&E"
                   fill
+                  unoptimized={Boolean(slideImageDataUrl.startsWith('data:'))}
                   sizes="(max-width: 1024px) 100vw, 560px"
                   className="object-cover"
                 />
               </div>
-              <p className="text-[11px] text-[var(--color-muted)]">
-                {selectedOrder.loinc_test?.test_name} — Spesimen:{' '}
-                {selectedOrder.loinc_test?.specimen_name} (LOINC{' '}
-                {selectedOrder.loinc_code})
-              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                <input
+                  type="text"
+                  value={slideCaption}
+                  onChange={(e) => setSlideCaption(e.target.value)}
+                  placeholder="Keterangan preparat (misal: Pulasan H&E, pembesaran 200x)"
+                  className="w-full h-9 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-ink)]"
+                />
+                <p className="text-[11px] text-[var(--color-muted)]">
+                  {slideImageDataUrl
+                    ? 'Foto unggahan aktif (akan ikut tampil di Dashboard & cetak PDF).'
+                    : 'Menampilkan contoh bawaan. Unggah foto mikroskop untuk menggantinya.'}
+                </p>
+              </div>
             </div>
 
             {/* Form Synoptic Report Terstruktur (JSONB synoptic_data) */}

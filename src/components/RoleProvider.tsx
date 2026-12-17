@@ -12,6 +12,11 @@ export interface RoleIdentity {
 }
 
 export const ROLE_IDENTITIES: Record<UserRole, RoleIdentity> = {
+  'Admin SIMRS': {
+    role: 'Admin SIMRS',
+    actorName: 'Aisyah Rahmi, S.Kom',
+    department: 'Manajemen SIMRS & Pendaftaran',
+  },
   'Dokter Pengirim': {
     role: 'Dokter Pengirim',
     actorName: 'dr. Aditya Pratama, Sp.JP',
@@ -26,6 +31,11 @@ export const ROLE_IDENTITIES: Record<UserRole, RoleIdentity> = {
     role: 'Dokter Spesialis Patologi',
     actorName: 'dr. Maya Indriani, Sp.PK',
     department: 'Instalasi Patologi',
+  },
+  'IT RS / Interoperabilitas': {
+    role: 'IT RS / Interoperabilitas',
+    actorName: 'Anindra Bilqis, S.T',
+    department: 'Unit Integrasi HL7 FHIR & SATUSEHAT',
   },
 };
 

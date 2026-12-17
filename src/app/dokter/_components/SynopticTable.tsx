@@ -3,6 +3,8 @@ import type { SynopticPathologyData } from '@/types/simrs';
 import { cn } from '@/lib/utils';
 import { synopticLabel, synopticValue } from '../_lib/format';
 
+const HIDDEN_KEYS = new Set(['slide_image_data_url', 'slide_caption']);
+
 const ORDERED_KEYS = [
   'histologic_type',
   'nottingham_grade',
@@ -26,8 +28,10 @@ export function SynopticTable({
   compact?: boolean;
 }) {
   const keys = [
-    ...ORDERED_KEYS.filter((k) => k in data),
-    ...Object.keys(data).filter((k) => !ORDERED_KEYS.includes(k)),
+    ...ORDERED_KEYS.filter((k) => k in data && !HIDDEN_KEYS.has(k)),
+    ...Object.keys(data).filter(
+      (k) => !ORDERED_KEYS.includes(k) && !HIDDEN_KEYS.has(k)
+    ),
   ];
 
   if (keys.length === 0) {

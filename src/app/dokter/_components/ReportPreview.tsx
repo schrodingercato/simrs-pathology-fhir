@@ -264,22 +264,37 @@ export function ReportPreview({
             </div>
           )}
 
-          {anatomical && order.loinc_code === '22637-3' && (
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-[var(--color-ink-2)]">
-                Dokumentasi Mikroskopis (Pulasan H&amp;E)
-              </p>
-              <div className="relative h-48 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
-                <Image
-                  src="/images/histopathology-breast.jpg"
-                  alt="Dokumentasi mikroskopis histopatologi"
-                  fill
-                  sizes="(max-width: 768px) 100vw, 680px"
-                  className="object-cover"
-                />
+          {anatomical &&
+            (Boolean(result.synoptic_data?.slide_image_data_url) ||
+              order.loinc_code === '22637-3') && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[var(--color-ink-2)]">
+                  Dokumentasi Mikroskopis (Preparat Patologi Anatomi)
+                </p>
+                <div className="relative h-52 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
+                  <Image
+                    src={
+                      result.synoptic_data?.slide_image_data_url ||
+                      '/images/histopathology-breast.jpg'
+                    }
+                    alt="Dokumentasi mikroskopis histopatologi"
+                    fill
+                    unoptimized={Boolean(
+                      result.synoptic_data?.slide_image_data_url?.startsWith(
+                        'data:'
+                      )
+                    )}
+                    sizes="(max-width: 768px) 100vw, 680px"
+                    className="object-cover"
+                  />
+                </div>
+                {result.synoptic_data?.slide_caption && (
+                  <p className="text-[11px] text-[var(--color-muted)]">
+                    {result.synoptic_data.slide_caption}
+                  </p>
+                )}
               </div>
-            </div>
-          )}
+            )}
 
           {result.pathologist_notes && (
             <div className="text-xs">

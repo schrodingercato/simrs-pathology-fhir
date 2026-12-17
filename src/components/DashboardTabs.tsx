@@ -696,15 +696,24 @@ export function DashboardTabs({
                     </p>
                     <div className="relative h-48 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
                       <Image
-                        src="/images/histopathology-breast.jpg"
-                        alt="Slide histopatologi jaringan payudara pulasan H&E"
+                        src={
+                          selectedResult?.synoptic_data?.slide_image_data_url ||
+                          '/images/histopathology-breast.jpg'
+                        }
+                        alt="Slide histopatologi jaringan pulasan H&E"
                         fill
+                        unoptimized={Boolean(
+                          selectedResult?.synoptic_data?.slide_image_data_url?.startsWith(
+                            'data:'
+                          )
+                        )}
                         sizes="(max-width: 768px) 100vw, 600px"
                         className="object-cover"
                       />
                     </div>
                     <p className="text-[11px] text-[var(--color-muted)]">
-                      Preparat mikroskopis H&amp;E pembesaran menengah (CC0 Wikimedia Commons).
+                      {selectedResult?.synoptic_data?.slide_caption ||
+                        'Preparat mikroskopis H&E pembesaran menengah.'}
                     </p>
                   </div>
                 )}

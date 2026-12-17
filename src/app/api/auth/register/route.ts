@@ -5,15 +5,19 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import type { UserRole } from '@/types/simrs';
 
 const VALID_ROLES: UserRole[] = [
+  'Admin SIMRS',
   'Dokter Pengirim',
   'Analis Lab / ATLM',
   'Dokter Spesialis Patologi',
+  'IT RS / Interoperabilitas',
 ];
 
 const DEFAULT_DEPT: Record<UserRole, string> = {
+  'Admin SIMRS': 'Manajemen SIMRS & Pendaftaran',
   'Dokter Pengirim': 'Poli Klinis & IGD',
   'Analis Lab / ATLM': 'Unit Pre-Analitik & Laboratorium',
   'Dokter Spesialis Patologi': 'Instalasi Patologi Klinik & Anatomi',
+  'IT RS / Interoperabilitas': 'Unit Integrasi HL7 FHIR & SATUSEHAT',
 };
 
 function hashPassword(password: string): string {

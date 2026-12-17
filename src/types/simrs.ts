@@ -20,9 +20,11 @@ export type AbnormalFlag =
   | 'critical_high';
 
 export type UserRole =
+  | 'Admin SIMRS'
   | 'Dokter Pengirim'
   | 'Analis Lab / ATLM'
-  | 'Dokter Spesialis Patologi';
+  | 'Dokter Spesialis Patologi'
+  | 'IT RS / Interoperabilitas';
 
 export interface Patient {
   id: string;
@@ -83,6 +85,8 @@ export interface SynopticPathologyData {
   ptnm_stage?: string;
   ihc_panel_recommended?: string[];
   bethesda_category?: string;
+  slide_image_data_url?: string;
+  slide_caption?: string;
   [key: string]: unknown;
 }
 

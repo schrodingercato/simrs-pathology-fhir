@@ -12,7 +12,13 @@ CREATE TABLE IF NOT EXISTS practitioner_accounts (
   full_name VARCHAR(150) NOT NULL,
   sip_number VARCHAR(60),
   role VARCHAR(60) NOT NULL CHECK (
-    role IN ('Dokter Pengirim', 'Analis Lab / ATLM', 'Dokter Spesialis Patologi')
+    role IN (
+      'Admin SIMRS',
+      'Dokter Pengirim',
+      'Analis Lab / ATLM',
+      'Dokter Spesialis Patologi',
+      'IT RS / Interoperabilitas'
+    )
   ),
   department VARCHAR(120) NOT NULL DEFAULT 'Instalasi Patologi',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

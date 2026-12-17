@@ -41,9 +41,11 @@ const NAV_ITEMS = [
 ];
 
 const ROLES: UserRole[] = [
+  'Admin SIMRS',
   'Dokter Pengirim',
   'Analis Lab / ATLM',
   'Dokter Spesialis Patologi',
+  'IT RS / Interoperabilitas',
 ];
 
 export function Sidebar({ children, supabaseReady }: SidebarProps) {

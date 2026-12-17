@@ -6,6 +6,7 @@ import {
   ClipboardPlus,
   RefreshCw,
   RotateCcw,
+  Send,
   UserPlus,
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
@@ -41,6 +42,8 @@ export function PracticeDashboard() {
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [savingOrder, setSavingOrder] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
+  const [syncedMap, setSyncedMap] = useState<Record<string, string>>({});
 
   const applyWorkspacePayload = useCallback(
     (json: {
@@ -184,6 +187,47 @@ export function PracticeDashboard() {
       await loadWorkspace();
     } finally {
       setSavingOrder(false);
+    }
+  };
+
+  const handleSyncPracticeSatusehat = async (order: LabOrder) => {
+    setSyncingOrderId(order.id);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/satusehat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order,
+          actorName: identity.actorName,
+          actorRole: currentRole,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        satusehatResourceId?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setErrorMsg(
+          json.error ?? json.message ?? 'Gagal mengirim ke SATUSEHAT Sandbox.'
+        );
+        return;
+      }
+      setSyncedMap((prev) => ({
+        ...prev,
+        [order.id]: json.satusehatResourceId ?? '201 Created',
+      }));
+      setStatusMsg(
+        json.message ??
+          `Order ${order.order_number} berhasil terkirim ke SATUSEHAT Sandbox.`
+      );
+    } catch {
+      setErrorMsg('Kendala jaringan saat mengirim ke SATUSEHAT.');
+    } finally {
+      setSyncingOrderId(null);
     }
   };
 
@@ -510,6 +554,7 @@ export function PracticeDashboard() {
                   <th className="py-3 px-4">Pemeriksaan (LOINC)</th>
                   <th className="py-3 px-4">Prioritas</th>
                   <th className="py-3 px-4">Waktu</th>
+                  <th className="py-3 px-4 text-right">SATUSEHAT</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]">
@@ -540,6 +585,26 @@ export function PracticeDashboard() {
                     </td>
                     <td className="py-3 px-4 font-mono text-xs text-[var(--text-muted)]">
                       {formatDateTime(order.created_at)}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {syncedMap[order.id] ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] text-xs font-semibold">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          201 Terkirim
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={syncingOrderId === order.id}
+                          onClick={() => handleSyncPracticeSatusehat(order)}
+                          className="h-9 px-3 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {syncingOrderId === order.id
+                            ? 'Mengirim...'
+                            : 'Kirim ke SATUSEHAT'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
