@@ -14,6 +14,7 @@ import { useUserRole } from '@/components/RoleProvider';
 import { SpecimenBarcode } from '@/components/SpecimenBarcode';
 import { evaluateTatStatus } from '@/lib/clinical';
 import { isEligibleSpecimen } from '@/app/api/lis/eligibility-client';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { cn, formatDateTime } from '@/lib/utils';
 import type {
   LabOrder,
@@ -168,6 +169,14 @@ export function SpecimenTab({
         }),
       });
 
+      if (response.status === 401 || response.status === 403) {
+        const message = response.status === 401
+          ? 'Autentikasi diperlukan untuk mencatat spesimen. Isian tetap tersedia.'
+          : 'Akun ini tidak memiliki izin mencatat spesimen. Isian tetap tersedia.';
+        setValidationError(message);
+        onNotify('error', message);
+        return;
+      }
       const json = (await response.json()) as {
         data?: Specimen;
         order_status?: OrderStatus;
@@ -189,9 +198,12 @@ export function SpecimenTab({
       onSpecimenRecorded(json.data, json.order_status);
       setBarcodeInput('');
       setRejectionReason('');
+      const destination = json.source === 'mock-fallback'
+        ? 'tercatat untuk sesi demo ini'
+        : 'tersimpan di Supabase';
       onNotify(
         'success',
-        `Kualitas spesimen ${json.data.barcode} tercatat sebagai ${json.data.status}. ${isEligibleSpecimen(json.data, snomedCode) ? 'Spesimen layak untuk analitik.' : 'Spesimen ini diblokir dari analitik.'} Status order ${ORDER_STATUS_LABEL[json.order_status]}.`
+        `Spesimen ${json.data.barcode} ${destination} dengan kualitas ${json.data.status}. ${isEligibleSpecimen(json.data, snomedCode) ? 'Spesimen layak untuk analitik.' : 'Spesimen ini diblokir dari analitik.'} Status order ${ORDER_STATUS_LABEL[json.order_status]}.`
       );
     } catch {
       const msg = 'Terjadi kesalahan jaringan saat mengirim validasi spesimen.';
@@ -563,6 +575,9 @@ export function SpecimenTab({
           </div>
         )}
 
+        <p className="text-xs text-[var(--color-muted)]">
+          {isSupabaseConfigured ? 'Validasi dicatat di Supabase.' : 'Validasi dicatat untuk sesi demo ini.'}
+        </p>
         <button
           type="submit"
           disabled={submitting || !selectedOrder}

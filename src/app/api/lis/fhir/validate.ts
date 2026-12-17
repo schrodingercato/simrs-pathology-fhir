@@ -7,6 +7,7 @@ import { atField, FhirIssue } from './issue';
 import { loincCodes, mapObservation, readReferences, rejectModifiers } from './observation';
 import { validateSpecimens } from './specimen';
 import { assertAnalyticEligibility } from '../eligibility';
+import { numericDomainError } from '../numeric-domain';
 
 function resultStatus(status: unknown, root: string): ResultStatus {
   switch (status) {
@@ -107,6 +108,8 @@ export async function validateReport(access: LisAccess, body: Record<string, unk
     } catch (error) {
       atField(error, quantityPath);
     }
+    const domainError = numericDomainError(numericValue, test.unit);
+    if (domainError) throw new FhirIssue(422, domainError, `${quantityPath}.value`);
   }
   if (body.numeric_value != null && body.numeric_value !== numericValue) {
     throw new FhirIssue(422, 'numeric_value harus sama dengan nilai Quantity Observation.', 'numeric_value');

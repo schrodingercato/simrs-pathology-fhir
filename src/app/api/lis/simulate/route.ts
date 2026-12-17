@@ -6,6 +6,7 @@ import type { FHIRDiagnosticReport, FHIRObservationSummary, LoincTest } from '@/
 import { authorizeLis, type LisAccess } from '../auth';
 import { processResult } from '../results';
 import { assertAnalyticEligibility } from '../eligibility';
+import { numericDomainError } from '../numeric-domain';
 import {
   asText, catalogUcum, evaluateAbnormalFlag, findOrder, INTERPRETATION, interpretationCodes,
   LisError, lisErrorResponse, LOINC, readBody, serviceRequestId, UCUM,
@@ -65,6 +66,10 @@ export async function POST(request: NextRequest) {
     }
 
     const numericValue = anatomical ? null : explicitValue ?? generateValue(test, body.force_critical === true);
+    if (numericValue !== null) {
+      const domainError = numericDomainError(numericValue, test.unit);
+      if (domainError) throw new LisError(422, domainError);
+    }
     const ucumCode = numericValue === null ? undefined : catalogUcum(test);
     const abnormalFlag = numericValue === null ? 'normal' : evaluateAbnormalFlag(numericValue, test);
     const critical = abnormalFlag === 'critical_low' || abnormalFlag === 'critical_high';

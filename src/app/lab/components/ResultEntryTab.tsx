@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
   Activity,
@@ -20,6 +20,7 @@ import { useUserRole } from '@/components/RoleProvider';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { workbenchDemoSpecimens } from './SpecimenTab';
 import { isEligibleSpecimen, isSignedOrder } from '@/app/api/lis/eligibility-client';
+import { parseNumericInput } from '@/app/api/lis/numeric-domain';
 import { cn } from '@/lib/utils';
 import type {
   AbnormalFlag,
@@ -50,17 +51,37 @@ interface ResultEntryTabProps {
 }
 
 interface SimulateResponse {
-  simulated: boolean;
-  loinc_code: string;
-  result_value: string;
   numeric_value: number | null;
-  abnormal_flag: AbnormalFlag;
-  is_critical: boolean;
   diagnosticReport: FHIRDiagnosticReport;
-  error?: string;
 }
 
 type PathologyFilter = 'all' | PathologyType;
+
+interface LisFeedback {
+  action: 'save' | 'simulate';
+  error: boolean;
+  message: string;
+}
+
+interface LisResponseError {
+  error?: string;
+  issue?: { diagnostics?: string }[];
+  stored?: boolean;
+}
+
+class LisRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+function checkLisResponse(response: Response, payload: LisResponseError, fallback: string) {
+  if (response.ok) return;
+  const message = payload?.error ?? payload?.issue?.[0]?.diagnostics ?? fallback;
+  throw new LisRequestError(response.status, payload?.stored
+    ? `Supabase menerima hasil, tetapi penyimpanan belum lengkap. ${message} Periksa status hasil sebelum mencoba kembali.`
+    : message);
+}
 
 export function ResultEntryTab({
   orders,
@@ -139,9 +160,9 @@ export function ResultEntryTab({
       ? String(existingResult.numeric_value)
       : ''
   );
-  const [simulatedFlag, setSimulatedFlag] = useState<AbnormalFlag | null>(
-    () => existingResult?.abnormal_flag ?? null
-  );
+  const numericInputRef = useRef<HTMLInputElement>(null);
+  const pendingReportId = useRef<string | null>(null);
+  const [numericRequired, setNumericRequired] = useState(false);
   const [simulatedReport, setSimulatedReport] =
     useState<FHIRDiagnosticReport | null>(null);
   const [showFhirPreview, setShowFhirPreview] = useState(false);
@@ -196,16 +217,36 @@ export function ResultEntryTab({
   const [simulating, setSimulating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [startedOrders, setStartedOrders] = useState<string[]>([]);
+  const [lisFeedback, setLisFeedback] = useState<LisFeedback | null>(null);
   const busy = saving || simulating || uploadingSlide;
 
   async function lisHeaders() {
     const headers = new Headers({ 'Content-Type': 'application/json' });
     if (isSupabaseConfigured) {
       const { data, error } = await supabase.auth.getSession();
-      if (error || !data.session?.access_token) throw new Error('Sesi Supabase Auth diperlukan untuk mengakses LIS.');
+      if (error && error.status !== 401 && error.name !== 'AuthSessionMissingError') {
+        throw new LisRequestError(error.status ?? 503, 'Sesi Supabase Auth gagal diperiksa.');
+      }
+      if (!data.session?.access_token) throw new LisRequestError(401, 'Sesi Supabase Auth diperlukan.');
       headers.set('Authorization', 'Bearer ' + data.session.access_token);
     }
     return headers;
+  }
+
+  function reportLisFailure(action: LisFeedback['action'], error: unknown) {
+    let message = action === 'save' ? 'Penyimpanan hasil gagal.' : 'Simulasi Analyzer gagal.';
+    if (error instanceof LisRequestError) {
+      if (error.status === 401) {
+        message += ' Autentikasi Supabase diperlukan atau sesi sudah berakhir.';
+      } else if (error.status === 403) {
+        message += ' Akun ini tidak memiliki izin LIS untuk tindakan tersebut.';
+      } else {
+        message += ' ' + error.message;
+      }
+    } else {
+      message += ' Respons LIS belum dapat dikonfirmasi.';
+    }
+    setLisFeedback({ action, error: true, message: message + ' Isian tetap tersedia.' });
   }
 
   async function saveReport(
@@ -218,23 +259,18 @@ export function ResultEntryTab({
     const body = JSON.stringify({ order_id: order.id, diagnosticReport, demo_specimen: demoSpecimen, ...fields });
     if (isSupabaseConfigured && order.status === 'specimen_collected' && !startedOrders.includes(order.id)) {
       const validation = await fetch('/api/lis/fhir/validate', { method: 'POST', headers, body });
-      if (!validation.ok) {
-        const failure = await validation.json() as { issue?: { diagnostics?: string }[] };
-        throw new Error(failure.issue?.[0]?.diagnostics ?? 'Validasi hasil LIS gagal.');
-      }
+      if (!validation.ok) checkLisResponse(validation, await validation.json().catch(() => null), 'Validasi hasil LIS gagal.');
       const start = await fetch('/api/orders', {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ order_id: order.id, status: 'in_progress', actor_name: identity.actorName, actor_role: currentRole }),
       });
-      if (!start.ok) {
-        const failure = await start.json() as { error?: string };
-        throw new Error(failure.error ?? 'Gagal memulai analitik pada order.');
-      }
+      if (!start.ok) checkLisResponse(start, await start.json().catch(() => null), 'Gagal memulai analitik pada order.');
       setStartedOrders((previous) => [...previous, order.id]);
     }
 
     const response = await fetch('/api/lis/fhir', { method: 'POST', headers, body });
+    if (!response.ok) checkLisResponse(response, await response.json().catch(() => null), 'LIS gagal menerima hasil.');
     const json = await response.json() as {
       data: LabResult | null;
       stored: boolean;
@@ -243,10 +279,9 @@ export function ResultEntryTab({
       numeric_value: number | null;
       abnormal_flag: AbnormalFlag;
       synoptic_data: SynopticPathologyData | null;
-      error?: string;
     };
-    if (!response.ok || (isSupabaseConfigured && (!json.stored || !json.data))) {
-      throw new Error(json.error ?? 'LIS belum mengonfirmasi penyimpanan hasil.');
+    if (isSupabaseConfigured && (!json.stored || !json.data)) {
+      throw new LisRequestError(503, 'LIS belum mengonfirmasi penyimpanan di Supabase.');
     }
     const result: LabResult = json.data ?? {
       id: existingResult?.id ?? crypto.randomUUID(),
@@ -262,19 +297,26 @@ export function ResultEntryTab({
       version: (existingResult?.version ?? 0) + 1,
     };
     onResultSaved(result, json.order_status);
-    onNotify('success', 'Hasil ' + order.order_number + (json.stored ? ' tersimpan melalui LIS.' : ' tercatat dalam sesi demo.'));
+    setLisFeedback({
+      action: 'save',
+      error: false,
+      message: `Hasil ${order.order_number} ${json.stored ? 'tersimpan di Supabase melalui LIS.' : 'tercatat untuk sesi demo ini.'}`,
+    });
   }
 
 
   const loadOrderIntoForm = (order: LabOrder) => {
+    if (order.id === selectedOrderId) return;
     setSelectedOrderId(order.id);
+    pendingReportId.current = null;
+    setNumericRequired(false);
+    setLisFeedback(null);
     const res = results.find((r) => r.order_id === order.id);
     setNumericInput(
       res?.numeric_value !== null && res?.numeric_value !== undefined
         ? String(res.numeric_value)
         : ''
     );
-    setSimulatedFlag(res?.abnormal_flag ?? null);
     setSimulatedReport(null);
     setShowFhirPreview(false);
 
@@ -365,18 +407,23 @@ export function ResultEntryTab({
   const isClinical =
     (selectedOrder?.loinc_test?.pathology_type ?? 'clinical') === 'clinical';
 
-  const parsedNumeric =
-    numericInput.trim() !== '' && !Number.isNaN(Number(numericInput))
-      ? Number(numericInput)
-      : null;
-
-  const liveClinicalFlag: AbnormalFlag =
-    parsedNumeric !== null
-      ? evaluateClinicalFlag(parsedNumeric, selectedOrder?.loinc_test)
-      : (simulatedFlag ?? 'normal');
+  const { value: parsedNumeric, error: domainError } = parseNumericInput(
+    numericInput, selectedOrder?.loinc_test?.unit
+  );
+  const numericError = domainError ?? (numericRequired && parsedNumeric === null
+    ? 'Masukkan nilai numerik hasil pemeriksaan.'
+    : null);
+  const liveClinicalFlag = parsedNumeric === null
+    ? null
+    : evaluateClinicalFlag(parsedNumeric, selectedOrder?.loinc_test);
 
   const handleSimulateAnalyzer = async (forceCritical = false) => {
     if (!selectedOrder || readOnly || busy) return;
+    if (domainError) {
+      numericInputRef.current?.focus();
+      return;
+    }
+    setLisFeedback(null);
     setSimulating(true);
     try {
       const payload: Record<string, unknown> = {
@@ -395,26 +442,18 @@ export function ResultEntryTab({
         body: JSON.stringify(payload),
       });
 
+      if (!response.ok) checkLisResponse(response, await response.json().catch(() => null), 'Simulator Analyzer gagal merespons.');
       const json = (await response.json()) as SimulateResponse;
-      if (!response.ok) {
-        onNotify('error', json.error ?? 'Gagal menjalankan simulator analyzer.');
-        return;
-      }
 
       if (json.numeric_value !== null && json.numeric_value !== undefined) {
         setNumericInput(String(json.numeric_value));
+        setNumericRequired(false);
       }
-      setSimulatedFlag(json.abnormal_flag);
       setSimulatedReport(json.diagnosticReport);
 
-      onNotify(
-        json.is_critical ? 'error' : 'success',
-        json.is_critical
-          ? `Analyzer mendeteksi NILAI KRITIS (${json.abnormal_flag.toUpperCase()}): ${json.result_value}`
-          : `Simulasi Analyzer selesai: ${json.result_value} (${ABNORMAL_FLAG_LABEL[json.abnormal_flag]}).`
-      );
+      setLisFeedback({ action: 'simulate', error: false, message: 'Simulasi Analyzer selesai. Nilai tersedia untuk ditinjau.' });
     } catch (error) {
-      onNotify('error', error instanceof Error ? error.message : 'Simulasi Analyzer gagal.');
+      reportLisFailure('simulate', error);
     } finally {
       setSimulating(false);
     }
@@ -423,20 +462,20 @@ export function ResultEntryTab({
   const handleSaveClinicalResult = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder || readOnly || busy) return;
-    if (parsedNumeric === null) {
-      onNotify('error', 'Masukkan nilai numerik hasil pemeriksaan terlebih dahulu.');
+    if (parsedNumeric === null || liveClinicalFlag === null) {
+      setNumericRequired(true);
+      numericInputRef.current?.focus();
       return;
     }
 
+    setLisFeedback(null);
     setSaving(true);
     try {
       const unit = selectedOrder.loinc_test?.unit ?? '';
       const resultString = `${parsedNumeric} ${unit}`.trim();
       const flag = liveClinicalFlag;
-      const reportId =
-        existingResult?.fhir_diagnostic_report_id ??
-        simulatedReport?.id ??
-        `dr-fhir-${crypto.randomUUID().slice(0, 8)}`;
+      const reportId = existingResult?.fhir_diagnostic_report_id ??
+        (pendingReportId.current ??= simulatedReport?.id ?? `dr-fhir-${crypto.randomUUID()}`);
       const now = new Date().toISOString();
 
       const diagnosticReport: FHIRDiagnosticReport = {
@@ -516,7 +555,7 @@ export function ResultEntryTab({
         abnormal_flag: flag,
       });
     } catch (error) {
-      onNotify('error', error instanceof Error ? error.message : 'Penyimpanan hasil PK gagal.');
+      reportLisFailure('save', error);
     } finally {
       setSaving(false);
     }
@@ -598,11 +637,11 @@ export function ResultEntryTab({
         .join(', ') ||
       'Laporan Sinoptik Patologi Anatomi';
 
+    setLisFeedback(null);
     setSaving(true);
     try {
-      const reportId =
-        existingResult?.fhir_diagnostic_report_id ??
-        `dr-pa-${crypto.randomUUID().slice(0, 8)}`;
+      const reportId = existingResult?.fhir_diagnostic_report_id ??
+        (pendingReportId.current ??= `dr-pa-${crypto.randomUUID()}`);
       const now = new Date().toISOString();
       const code = { coding: [{
         system: 'http://loinc.org',
@@ -634,11 +673,32 @@ export function ResultEntryTab({
         synoptic_data: synopticPayload,
       });
     } catch (error) {
-      onNotify('error', error instanceof Error ? error.message : 'Penyimpanan laporan PA gagal.');
+      reportLisFailure('save', error);
     } finally {
       setSaving(false);
     }
   };
+
+  const requestFeedback = lisFeedback && (
+    <p
+      role={lisFeedback.error ? 'alert' : 'status'}
+      className={cn(
+        'rounded-[var(--radius-control)] border px-3 py-2.5 text-xs',
+        lisFeedback.error
+          ? 'border-[var(--color-rule-strong)] bg-[var(--color-paper)] text-[var(--color-ink)]'
+          : 'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+      )}
+    >
+      {lisFeedback.message}
+    </p>
+  );
+  const resultStatusLabel = !existingResult ? 'Belum ada hasil'
+    : selectedOrder && isSignedOrder(selectedOrder.status) ? ORDER_STATUS_LABEL[selectedOrder.status]
+    : selectedOrder?.status === 'preliminary' ? 'Preliminary, menunggu verifikasi'
+    : 'Tersedia, belum disahkan';
+  const criticalThreshold = liveClinicalFlag === 'critical_low'
+    ? selectedOrder?.loinc_test?.critical_low
+    : selectedOrder?.loinc_test?.critical_high;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -770,9 +830,38 @@ export function ResultEntryTab({
 
       {/* Kolom Kanan (7 cols): Form Analitik PK atau PA */}
       <div className="lg:col-span-7">
+        {selectedOrder && (
+          <dl className="card-elevated grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3 mb-3 text-xs break-words">
+            <div>
+              <dt className="text-[var(--color-muted)]">Order</dt>
+              <dd className="font-semibold text-[var(--color-ink)]">
+                <span className="font-mono">{selectedOrder.order_number}</span>
+                {' / '}{ORDER_STATUS_LABEL[selectedOrder.status === 'specimen_collected' &&
+                  startedOrders.includes(selectedOrder.id) ? 'in_progress' : selectedOrder.status]}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-muted)]">Pasien / No. RM</dt>
+              <dd className="font-semibold text-[var(--color-ink)]">
+                {selectedOrder.patient?.full_name ?? 'Nama belum tersedia'}
+                {' / '}{selectedOrder.patient?.mrn ?? 'RM belum tersedia'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-muted)]">Status hasil</dt>
+              <dd className="font-semibold text-[var(--color-ink)]">{resultStatusLabel}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-muted)]">Tujuan penyimpanan</dt>
+              <dd className="font-semibold text-[var(--color-ink)]">
+                {isSupabaseConfigured ? 'Supabase melalui LIS (memerlukan sesi Auth)' : 'Sesi demo di Workbench'}
+              </dd>
+            </div>
+          </dl>
+        )}
         {analyticBlock && (
           <p role="status" className="card-elevated px-4 py-3 mb-3 text-sm text-[var(--color-ink)]">
-            {selectedOrder && ORDER_STATUS_LABEL[selectedOrder.status]}. {analyticBlock}
+            {analyticBlock}
           </p>
         )}
         {!selectedOrder ? (
@@ -793,10 +882,6 @@ export function ResultEntryTab({
                     Patologi Klinik (Kuantitatif &amp; LIS Analyzer)
                   </h2>
                 </div>
-                <p className="text-xs text-[var(--color-muted)] mt-1">
-                  <span className="font-mono">{selectedOrder.order_number}</span> —{' '}
-                  {selectedOrder.patient?.full_name} ({selectedOrder.patient?.mrn})
-                </p>
               </div>
               <span className="px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-sky-50 text-sky-700 border border-sky-200 self-start">
                 LOINC {selectedOrder.loinc_code}
@@ -843,26 +928,27 @@ export function ResultEntryTab({
                 >
                   Nilai Numerik Hasil ({selectedOrder.loinc_test?.unit ?? 'unit'})
                 </label>
-                <span
-                  className={cn(
-                    'px-2.5 py-0.5 rounded-full text-[11px] border',
-                    ABNORMAL_FLAG_BADGE[liveClinicalFlag]
-                  )}
-                >
-                  Flag: {ABNORMAL_FLAG_LABEL[liveClinicalFlag]}
-                </span>
+                {liveClinicalFlag && (
+                  <span className={cn('px-2.5 py-0.5 rounded-full text-[11px] border', ABNORMAL_FLAG_BADGE[liveClinicalFlag])}>
+                    {ABNORMAL_FLAG_LABEL[liveClinicalFlag]}
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1">
                   <input
                     id="pk-numeric-input"
-                    type="number"
-                    step="any"
+                    ref={numericInputRef}
+                    type="text"
+                    inputMode="decimal"
+                    aria-invalid={Boolean(numericError)}
+                    aria-describedby={numericError ? 'pk-numeric-error' : undefined}
                     value={numericInput}
                     onChange={(e) => {
                       setNumericInput(e.target.value);
-                      setSimulatedFlag(null);
+                      setNumericRequired(false);
+                      setSimulatedReport(null);
                     }}
                     placeholder="Masukkan angka atau jalankan simulator analyzer..."
                     className="w-full h-10 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-[var(--color-surface)] px-3 pr-16 text-sm font-mono text-[var(--color-ink)]"
@@ -895,17 +981,24 @@ export function ResultEntryTab({
                   Simulasi Kritis
                 </button>
               </div>
+              {numericError && (
+                <p id="pk-numeric-error" aria-live="polite" className="text-xs font-semibold text-[var(--color-ink)]">
+                  {numericError}
+                </p>
+              )}
+              {lisFeedback?.action === 'simulate' && requestFeedback}
             </div>
 
-            {isCriticalFlag(liveClinicalFlag) && (
-              <div className="flex items-start gap-2.5 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] p-3.5 text-xs text-[var(--color-critical)]">
+            {liveClinicalFlag && isCriticalFlag(liveClinicalFlag) && (
+              <div role="alert" className="flex items-start gap-2.5 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] p-3.5 text-xs text-[var(--color-critical)]">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold">
-                    PERINGATAN NILAI KRITIS ({liveClinicalFlag.toUpperCase()})
+                    {ABNORMAL_FLAG_LABEL[liveClinicalFlag]} ({numericInput.trim()} {selectedOrder.loinc_test?.unit})
                   </p>
                   <p className="mt-0.5">
-                    Nilai berada di luar ambang kritis keselamatan pasien. Setelah disimpan dan disahkan, wajib lakukan pelaporan telepon &amp; Read-Back ke DPJP ({selectedOrder.doctor_name}).
+                    Ambang kritis {liveClinicalFlag === 'critical_low' ? '≤' : '≥'} {criticalThreshold} {selectedOrder.loinc_test?.unit}.
+                    Setelah disimpan dan disahkan, lakukan pelaporan telepon &amp; Read-Back ke DPJP ({selectedOrder.doctor_name}).
                   </p>
                 </div>
               </div>
@@ -948,13 +1041,11 @@ export function ResultEntryTab({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--color-rule)]">
-              <span className="text-xs text-[var(--color-muted)]">
-                Disimpan ke <span className="font-mono">POST /api/lis/fhir</span>
-              </span>
+            {lisFeedback?.action === 'save' && requestFeedback}
+            <div className="flex justify-end pt-2 border-t border-[var(--color-rule)]">
               <button
                 type="submit"
-                disabled={saving || parsedNumeric === null}
+                disabled={saving}
                 className="h-10 px-5 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Save className="h-4 w-4" />
@@ -977,10 +1068,6 @@ export function ResultEntryTab({
                     Patologi Anatomi (Synoptic Report &amp; Slide H&amp;E)
                   </h2>
                 </div>
-                <p className="text-xs text-[var(--color-muted)] mt-1">
-                  <span className="font-mono">{selectedOrder.order_number}</span> —{' '}
-                  {selectedOrder.patient?.full_name} ({selectedOrder.patient?.mrn})
-                </p>
               </div>
               <span className="px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-violet-50 text-violet-700 border border-violet-200 self-start">
                 LOINC {selectedOrder.loinc_code}
@@ -1263,10 +1350,8 @@ export function ResultEntryTab({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--color-rule)]">
-              <span className="text-xs text-[var(--color-muted)]">
-                Dikirim ke LIS bersama data sinoptik
-              </span>
+            {lisFeedback?.action === 'save' && requestFeedback}
+            <div className="flex justify-end pt-2 border-t border-[var(--color-rule)]">
               <button
                 type="submit"
                 disabled={saving}

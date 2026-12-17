@@ -85,6 +85,7 @@ const validator = require('./validate/route.ts');
 const ingest = require('./route.ts');
 const simulator = require('../simulate/route.ts');
 const specimenOrders = require('../../orders/specimens/route.ts');
+const { parseNumericInput } = require('../numeric-domain.ts');
 const exporter = require('./export/route.ts');
 const reconciliation = require('../reconciliation/route.ts');
 const { reconcileOrder } = require('../reconciliation/check.ts');
@@ -163,6 +164,62 @@ test('rejects unresolved Observation and incompatible UCUM in both routes', asyn
     const accepted = await ingest.POST(request(fixture));
     assert.equal(accepted.status, 201);
     assert.equal((await accepted.json()).stored, false);
+  }
+});
+
+test('parses Workbench decimal input and rejects invalid measurement domains', () => {
+  assert.deepEqual(parseNumericInput(' 14,25 ', 'g/dL'), { value: 14.25, error: null });
+  assert.equal(parseNumericInput('0', 'g/dL').value, 0);
+  assert.equal(parseNumericInput('100', '%').value, 100);
+  assert.equal(parseNumericInput('1.2e-2', 'ng/mL').value, 0.012);
+  for (const [input, unit] of [
+    ['-1', 'g/dL'], ['-0.1', '10*3/uL'], ['0x10', 'mg/dL'], ['1e309', 'ng/mL'],
+    ['1,2.3', 'g/dL'], ['-0.1', '%'], ['100.1', '%'],
+  ]) {
+    const result = parseNumericInput(input, unit);
+    assert.equal(result.value, null, input);
+    assert.ok(result.error, input);
+  }
+});
+
+test('rejects negative quantities before LIS classifies or writes a result', async () => {
+  const payload = structuredClone(fixture);
+  payload.contained[0].valueQuantity.value = -1;
+  calls = [];
+  await check(payload, 422, 'DiagnosticReport.contained[0].valueQuantity.value');
+  const ingestion = await ingest.POST(request(payload));
+  assert.equal(ingestion.status, 422);
+  assert.match((await ingestion.json()).error, /nol atau lebih/);
+  if (configured) {
+    const simulation = await simulator.POST(request({ order_id: order.id, simulated_value: -1, auto_commit: true }));
+    assert.equal(simulation.status, 422);
+    assert.match((await simulation.json()).error, /nol atau lebih/);
+  }
+  assert.ok(calls.every(([, method]) => method === 'GET'));
+});
+
+test('keeps valid critical thresholds distinct from rejected Hemoglobin input', { skip: configured }, async () => {
+  const simulate = (value) => simulator.POST(request({ loinc_code: '718-7', simulated_value: value }));
+  const refused = await simulate(-1);
+  assert.equal(refused.status, 422);
+  assert.equal(Object.hasOwn(await refused.json(), 'abnormal_flag'), false);
+  for (const [value, expected] of [[0, 'critical_low'], [7, 'critical_low'], [14.25, 'normal'], [20, 'critical_high']]) {
+    const response = await simulate(value);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.abnormal_flag, expected);
+    assert.equal(result.is_critical, expected !== 'normal');
+  }
+});
+
+test('enforces the percent domain without treating reference bounds as input limits', { skip: configured }, async () => {
+  const simulate = (value) => simulator.POST(request({ loinc_code: '4548-4', simulated_value: value }));
+  assert.equal((await simulate(-0.1)).status, 422);
+  assert.equal((await simulate(100.1)).status, 422);
+  for (const [value, expected] of [[0, 'critical_low'], [100, 'critical_high']]) {
+    const response = await simulate(value);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).abnormal_flag, expected);
   }
 });
 
