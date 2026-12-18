@@ -20,7 +20,7 @@ import { ROLE_HEADER } from '@/lib/access-matrix';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { clearAnalyticOrder, getPendingAnalyticOrder, workbenchDemoSpecimens } from './SpecimenTab';
 import { isEligibleSpecimen, isSignedOrder } from '@/app/api/lis/eligibility-client';
-import { evaluateAbnormalFlag, parseNumericInput } from '@/app/api/lis/numeric-domain';
+import { parseNumericInput } from '@/app/api/lis/numeric-domain';
 import { cn } from '@/lib/utils';
 import type {
   AbnormalFlag,
@@ -35,6 +35,7 @@ import type {
 import {
   ABNORMAL_FLAG_BADGE,
   ABNORMAL_FLAG_LABEL,
+  evaluateClinicalFlag,
   formatReferenceRange,
   IHC_PANEL_OPTIONS,
   isCriticalFlag,
@@ -442,7 +443,7 @@ export function ResultEntryTab({
     : null);
   const liveClinicalFlag = parsedNumeric === null
     ? null
-    : test ? evaluateAbnormalFlag(parsedNumeric, test) : 'normal';
+    : test ? evaluateClinicalFlag(parsedNumeric, test) : 'normal';
 
   const handleFetchAnalyzer = async () => {
     if (!selectedOrder || readOnly || busy) return;
