@@ -18,14 +18,12 @@ import {
   Stethoscope,
   UserPlus,
 } from 'lucide-react';
-import {
-  HospitalStoryCanvas,
-  type StorySceneAsset,
-} from '@/components/HospitalStoryCanvas';
+import { HospitalStoryCanvas } from '@/components/HospitalStoryCanvas';
 import { ROLE_IDENTITIES, useUserRole } from '@/components/RoleProvider';
 import type { UserRole } from '@/types/simrs';
 
-interface StoryChapter extends StorySceneAsset {
+interface StoryChapter {
+  id: string;
   stepNumber: string;
   shortLabel: string;
   roleBadge: string;
@@ -52,13 +50,9 @@ const STORY_CHAPTERS: StoryChapter[] = [
     handoffTo: 'Dokter Pengirim',
     highlights: [
       'Identitas tunggal bebas duplikasi',
-      'Siap diakses langsung oleh dokter pemeriksa',
+      'Terhubung langsung ke ruang periksa',
     ],
     icon: Building2,
-    imageSrc: '/images/story/scene-1-admin-hospital.jpg',
-    imageAlt: 'Render 3D gedung rumah sakit modern dengan atrium kaca putih dan teal',
-    focalOrigin: '64% 48%',
-    mobileObjectPosition: 'object-[60%_center]',
   },
   {
     id: 'bab-dokter-cpoe',
@@ -67,7 +61,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
     roleBadge: 'Dokter Pengirim · Order CPOE Patologi',
     headline: 'Dokter memesan tes langsung dari ruang periksa.',
     narrative:
-      'Usai memeriksa pasien, dokter memilih pemeriksaan Patologi Klinik (seperti Troponin I atau HbA1c) maupun Patologi Anatomi (biopsi jaringan). Order langsung membawa kode standar LOINC serta prioritas Rutin, Urgent, atau STAT.',
+      'Kamera meluncur ke meja dokter. Usai memeriksa pasien, dokter memilih tes Patologi Klinik (Troponin I, HbA1c) maupun Patologi Anatomi (biopsi jaringan) berstandar LOINC lengkap dengan prioritas Rutin, Urgent, atau STAT.',
     handoffFrom: 'Dokter Pengirim',
     handoffPayload: 'Order CPOE + Kode LOINC',
     handoffTo: 'Analis Lab / ATLM',
@@ -76,10 +70,6 @@ const STORY_CHAPTERS: StoryChapter[] = [
       'Timer SLA / Turnaround Time langsung berjalan',
     ],
     icon: Stethoscope,
-    imageSrc: '/images/story/scene-2-dokter-cpoe.jpg',
-    imageAlt: 'Render 3D ruang kerja dokter pengirim dengan monitor klinis dan stetoskop',
-    focalOrigin: '70% 52%',
-    mobileObjectPosition: 'object-[72%_center]',
   },
   {
     id: 'bab-analis-lab',
@@ -88,7 +78,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
     roleBadge: 'Analis Lab / ATLM · Pra-Analitik & Uji',
     headline: 'Sampel dilabeli barcode dan dicek mutunya.',
     narrative:
-      'Di ruang laboratorium, analis mengambil sampel darah atau jaringan, memindai barcode unik agar tidak tertukar, lalu memeriksa kelayakan spesimen (layak, hemolisis, atau kurang volume) sebelum diproses di analyzer.',
+      'Di ruang laboratorium, analis mengambil sampel darah atau jaringan, memindai barcode unik agar tidak tertukar, memeriksa kelayakan spesimen di dekat sentrifus, lalu menjalankan pengujian di analyzer hingga draf hasil terbentuk.',
     handoffFrom: 'Analis Lab / ATLM',
     handoffPayload: 'Barcode Spesimen & Draf Hasil',
     handoffTo: 'Dokter Spesialis Patologi',
@@ -97,10 +87,6 @@ const STORY_CHAPTERS: StoryChapter[] = [
       'Deteksi otomatis angka di luar rujukan',
     ],
     icon: FlaskConical,
-    imageSrc: '/images/story/scene-3-analis-lab.jpg',
-    imageAlt: 'Render 3D analis laboratorium memindai tabung vacutainer di dekat analyzer',
-    focalOrigin: '66% 48%',
-    mobileObjectPosition: 'object-[68%_center]',
   },
   {
     id: 'bab-dokter-patologi',
@@ -109,19 +95,15 @@ const STORY_CHAPTERS: StoryChapter[] = [
     roleBadge: 'Dokter Spesialis Patologi · Mikroskopi & Sign-Off',
     headline: 'Telaah mikroskopis hingga tanda tangan final.',
     narrative:
-      'Dokter Sp.PK / Sp.PA memverifikasi kecocokan hasil analyzer maupun foto preparat jaringan H&E. Bila muncul nilai kritis yang mengancam keselamatan pasien, protokol Read-Back KARS/JCI wajib terekam sebelum laporan disahkan.',
+      'Kamera menyorot mikroskop binokular dan preparat H&E. Dokter Sp.PK / Sp.PA memverifikasi kesesuaian hasil serta foto jaringan. Bila muncul nilai kritis yang mengancam keselamatan pasien, protokol Read-Back KARS/JCI wajib terekam sebelum pengesahan.',
     handoffFrom: 'Dokter Patologi',
     handoffPayload: 'Laporan Final Terverifikasi',
     handoffTo: 'IT RS & Dokter Pengirim',
     highlights: [
-      'Laporan sinoptik PA + unggah foto preparat',
+      'Laporan sinoptik PA + foto preparat H&E',
       'Protokol Read-Back nilai kritis terdokumentasi',
     ],
     icon: Microscope,
-    imageSrc: '/images/story/scene-4-patolog-mikroskop.jpg',
-    imageAlt: 'Render 3D mikroskop patologi anatomi dengan preparat kaca H&E berwarna merah muda',
-    focalOrigin: '66% 52%',
-    mobileObjectPosition: 'object-[68%_center]',
   },
   {
     id: 'bab-it-satusehat',
@@ -130,7 +112,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
     roleBadge: 'IT RS / Interoperabilitas · SATUSEHAT Kemenkes RI',
     headline: 'Data tervalidasi mengalir aman ke SATUSEHAT.',
     narrative:
-      'Hanya peran IT RS yang memiliki kewenangan pengiriman lintas sistem. Laporan final dikonversi ke format HL7 FHIR R4 (Encounter, ServiceRequest, Observation), dikirim ke SATUSEHAT, dan setiap aktivitasnya terkunci dalam Jejak Audit.',
+      'Hanya peran IT RS yang berwenang memicu pengiriman lintas sistem. Laporan final dikonversi otomatis ke format HL7 FHIR R4 (Encounter, ServiceRequest, Observation), dikirim ke server SATUSEHAT, dan setiap aksesnya terkunci dalam Jejak Audit.',
     handoffFrom: 'IT RS / Interoperabilitas',
     handoffPayload: 'FHIR R4 (201 Created) + Audit Trail',
     handoffTo: 'Dokter & Rekam Medis Nasional',
@@ -139,10 +121,6 @@ const STORY_CHAPTERS: StoryChapter[] = [
       'Terhubung langsung ke SATUSEHAT Sandbox',
     ],
     icon: Network,
-    imageSrc: '/images/story/scene-5-it-satusehat.jpg',
-    imageAlt: 'Render 3D paviliun kaca interoperabilitas data kesehatan HL7 FHIR menuju cloud',
-    focalOrigin: '68% 48%',
-    mobileObjectPosition: 'object-[70%_center]',
   },
   {
     id: 'bab-kembali-dokter',
@@ -151,7 +129,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
     roleBadge: 'Kembali ke Dokter Pengirim · Keputusan Terapi',
     headline: 'Siklus tuntas — hasil siap dipakai merawat pasien.',
     narrative:
-      'Laporan patologi resmi lengkap dengan grafik tren, peringatan nilai kritis, dan lembar PDF berkop RS langsung muncul di layar dokter pengirim. Sekarang giliran Anda menjajal alurnya lewat Mode Simulasi atau Mode Praktik dari 0.',
+      'Jalur data kembali ke ruang konsultasi dokter pengirim. Laporan patologi resmi lengkap dengan grafik tren, penanda nilai kritis, dan PDF berkop RS siap dipakai menentukan terapi. Sekarang giliran Anda menjajal langsung di Mode Simulasi atau Mode Praktik dari 0.',
     handoffFrom: 'Alur Selesai',
     handoffPayload: 'PDF Resmi & Grafik Tren Klinis',
     handoffTo: 'Ruang Kerja SIMRS',
@@ -160,10 +138,6 @@ const STORY_CHAPTERS: StoryChapter[] = [
       'Mode Praktik: buat akun & latihan mulai dari 0',
     ],
     icon: CheckCircle2,
-    imageSrc: '/images/story/scene-6-kembali-dokter.jpg',
-    imageAlt: 'Render 3D meja ruang konsultasi dokter dengan tablet menampilkan laporan terverifikasi',
-    focalOrigin: '66% 52%',
-    mobileObjectPosition: 'object-[66%_center]',
   },
 ];
 
@@ -271,24 +245,23 @@ export function HospitalStoryLanding() {
   const localProgress = scaled - activeChapterIndex;
   const activeChapter = STORY_CHAPTERS[activeChapterIndex];
 
-  // Pengungkapan bertahap (progressive staggered reveal) di dalam tiap bab:
-  // Bab 1 langsung menampilkan judul & pembuka sejak posisi 0 agar layar pembuka tidak kosong.
+  // Kemunculan teks bertahap (progressive reveal) di dalam setiap bab
   const isFirstChapter = activeChapterIndex === 0;
   const isLastChapter = activeChapterIndex === totalChapters - 1;
 
   const exitFade = isLastChapter
     ? 1
-    : 1 - stageProgress(localProgress, 0.86, 0.99);
+    : 1 - stageProgress(localProgress, 0.78, 0.94);
 
   const beat1In = isFirstChapter
     ? 1
-    : stageProgress(localProgress, 0.0, 0.16);
+    : stageProgress(localProgress, 0.02, 0.18);
   const beat2In = isFirstChapter
     ? stageProgress(localProgress, 0.06, 0.28)
-    : stageProgress(localProgress, 0.16, 0.38);
+    : stageProgress(localProgress, 0.18, 0.38);
   const beat3In = isFirstChapter
     ? stageProgress(localProgress, 0.28, 0.52)
-    : stageProgress(localProgress, 0.40, 0.62);
+    : stageProgress(localProgress, 0.38, 0.58);
   const introHintOpacity = isFirstChapter
     ? 1 - stageProgress(localProgress, 0.02, 0.14)
     : 0;
@@ -307,8 +280,8 @@ export function HospitalStoryLanding() {
     const clampedIdx = clamp(chapterIndex, 0, totalChapters - 1);
     const trackTop = track.getBoundingClientRect().top + window.scrollY;
     const scrollable = Math.max(track.offsetHeight - window.innerHeight, 1);
-    // Lompat ke posisi "sweet spot" (65% bab) sehingga seluruh teks bertahap langsung tampil utuh
-    const targetProgress = (clampedIdx + 0.64) / totalChapters;
+    // Lompat ke posisi 60% bab agar kamera tepat di ruangan tujuannya & seluruh teks bertahap tampil penuh
+    const targetProgress = (clampedIdx + 0.6) / totalChapters;
     window.scrollTo({
       top: trackTop + targetProgress * scrollable,
       behavior: 'smooth',
@@ -400,7 +373,7 @@ export function HospitalStoryLanding() {
               SIMRS Patologi
             </span>
             <span className="hidden sm:block text-[10px] font-medium text-[var(--text-muted)]">
-              Alur Klinis HL7 FHIR R4 · SATUSEHAT
+              Tur 3D Interaktif · HL7 FHIR R4 &amp; SATUSEHAT
             </span>
           </div>
         </div>
@@ -435,23 +408,20 @@ export function HospitalStoryLanding() {
         </button>
       </header>
 
-      {/* BAGIAN 1–6: SCROLLYTELLING 3D STUDIO ARSITEKTURAL (PINNED STAGE, TANPA KOTAK MENUTUPI SCENERY) */}
+      {/* BAGIAN 1–6: DUNIA 3D WEBGL INTERAKTIF 6 STASIUN + NARASI BERTAHAP TANPA KOTAK */}
       <section
         ref={storyTrackRef}
         className="relative pt-14"
-        style={{ height: `${totalChapters * 135}vh` }}
-        aria-label="Alur cerita layanan SIMRS Patologi"
+        style={{ height: `${totalChapters * 140}vh` }}
+        aria-label="Alur cerita 3D layanan SIMRS Patologi"
       >
         <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-full overflow-hidden border-b border-[var(--line)]">
-          {/* Lapisan Visual 3D Full-Bleed */}
-          <HospitalStoryCanvas
-            scenes={STORY_CHAPTERS}
-            progress={scrollProgress}
-          />
+          {/* Kanvas 3D WebGL Penuh */}
+          <HospitalStoryCanvas progress={scrollProgress} />
 
-          {/* Teks Editorial Mengambang di Sisi Kiri (Tanpa Kotak Tebal, Muncul Bertahap) */}
+          {/* Teks Editorial Mengambang di Sisi Kiri (Daylight High-Contrast, Tanpa Kotak Menutupi 3D) */}
           <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-end md:justify-center px-5 sm:px-10 lg:px-14 pb-24 md:pb-20">
-            <div className="max-w-md lg:max-w-lg space-y-4">
+            <div className="max-w-sm lg:max-w-md space-y-4">
               {/* Tahap 1: Penanda Peran & Judul Utama */}
               <div
                 style={{
@@ -460,26 +430,26 @@ export function HospitalStoryLanding() {
                 }}
                 className="space-y-3 will-change-transform"
               >
-                <div className="inline-flex items-center gap-2 rounded-full bg-slate-950/45 backdrop-blur-md border border-white/20 px-3 py-1 text-[11px] font-semibold tracking-wide text-teal-200">
-                  <ActiveIcon className="h-3.5 w-3.5 text-teal-300 shrink-0" />
+                <div className="inline-flex items-center gap-2 rounded-full bg-white/85 backdrop-blur-md border border-[var(--accent-border)] px-3 py-1 text-[11px] font-semibold tracking-wide text-[var(--accent)] shadow-xs">
+                  <ActiveIcon className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
                   <span>
                     Tahap {activeChapter.stepNumber}/{totalChapters} ·{' '}
                     {activeChapter.roleBadge}
                   </span>
                 </div>
 
-                <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold text-white leading-[1.18] tracking-tight drop-shadow-[0_2px_12px_rgba(15,23,42,0.55)]">
+                <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold text-[var(--text)] leading-[1.18] tracking-tight">
                   {activeChapter.headline}
                 </h1>
 
                 {introHintOpacity > 0.02 && (
                   <p
                     style={{ opacity: introHintOpacity }}
-                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-teal-200/95"
+                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent)]"
                   >
-                    <ArrowDown className="h-3.5 w-3.5 animate-bounce text-teal-300" />
+                    <ArrowDown className="h-3.5 w-3.5 animate-bounce shrink-0" />
                     <span>
-                      Gulir perlahan untuk mengikuti perjalanan pasien dari Admin hingga hasil kembali ke Dokter
+                      Gulir perlahan — kamera 3D akan meluncur dari Admin ke Dokter, Analis Lab, Patolog, IT RS, hingga kembali ke Dokter
                     </span>
                   </p>
                 )}
@@ -491,12 +461,12 @@ export function HospitalStoryLanding() {
                   opacity: beat2Opacity,
                   transform: `translate3d(0, ${beat2Y.toFixed(1)}px, 0)`,
                 }}
-                className="text-sm sm:text-[15px] text-slate-100/95 leading-relaxed font-normal drop-shadow-[0_1px_8px_rgba(15,23,42,0.65)] will-change-transform"
+                className="text-sm sm:text-[15px] text-[var(--text-secondary)] leading-relaxed font-medium will-change-transform"
               >
                 {activeChapter.narrative}
               </p>
 
-              {/* Tahap 3: Jalur Estafet Antar-Peran (Ringkas & Transparan, Tidak Menutupi Scene) */}
+              {/* Tahap 3: Jalur Estafet Antar-Peran (Tipis & Ringkas, Tidak Menutupi Scenery 3D) */}
               <div
                 style={{
                   opacity: beat3Opacity,
@@ -504,20 +474,20 @@ export function HospitalStoryLanding() {
                 }}
                 className="space-y-3 pt-1 will-change-transform"
               >
-                <div className="border-l-2 border-teal-400 pl-3.5 py-0.5 space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
+                <div className="border-l-2 border-[var(--accent)] pl-3.5 py-0.5 space-y-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                     Estafet Alur Data
                   </p>
-                  <p className="text-xs sm:text-sm font-medium text-white flex flex-wrap items-center gap-1.5">
-                    <span className="text-slate-200">
+                  <p className="text-xs sm:text-sm font-medium text-[var(--text)] flex flex-wrap items-center gap-1.5">
+                    <span className="text-[var(--text-muted)]">
                       {activeChapter.handoffFrom}
                     </span>
-                    <ArrowRight className="h-3.5 w-3.5 text-teal-300 shrink-0" />
-                    <span className="font-semibold text-teal-200">
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-bold text-[var(--accent)]">
                       {activeChapter.handoffPayload}
                     </span>
-                    <ArrowRight className="h-3.5 w-3.5 text-teal-300 shrink-0" />
-                    <span className="text-white font-semibold">
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-bold text-[var(--text)]">
                       {activeChapter.handoffTo}
                     </span>
                   </p>
@@ -527,9 +497,9 @@ export function HospitalStoryLanding() {
                   {activeChapter.highlights.map((item) => (
                     <span
                       key={item}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/40 backdrop-blur-sm border border-white/15 px-3 py-1 text-[11px] font-medium text-slate-100"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white/80 backdrop-blur-sm border border-[var(--line)] px-3 py-1 text-[11px] font-semibold text-[var(--text-secondary)]"
                     >
-                      <Check className="h-3 w-3 text-teal-300 shrink-0" />
+                      <Check className="h-3 w-3 text-[var(--accent)] shrink-0" />
                       {item}
                     </span>
                   ))}
@@ -540,7 +510,7 @@ export function HospitalStoryLanding() {
                     <button
                       type="button"
                       onClick={() => jumpToElement('masuk-workspace')}
-                      className="h-10 px-5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shadow-lg cursor-pointer"
+                      className="h-10 px-5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shadow-sm cursor-pointer"
                     >
                       Pilih Mode &amp; Masuk Workspace
                       <ArrowDown className="h-4 w-4" />
@@ -551,13 +521,12 @@ export function HospitalStoryLanding() {
             </div>
           </div>
 
-          {/* Bilah Estafet Interaktif di Tepi Bawah Layar (Ringkas, Kontrol Scroll / Klik Presentasi) */}
+          {/* Bilah Estafet Interaktif di Tepi Bawah Layar */}
           <div className="absolute inset-x-0 bottom-0 z-30 px-4 sm:px-8 pb-4 pt-2">
             <div className="max-w-6xl mx-auto flex flex-col gap-2">
-              {/* Garis progres estafet 6 bab */}
-              <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
+              <div className="h-1 w-full rounded-full bg-slate-900/12 overflow-hidden">
                 <div
-                  className="h-full bg-teal-400 rounded-full"
+                  className="h-full bg-[var(--accent)] rounded-full"
                   style={{ width: `${Math.max(4, scrollProgress * 100)}%` }}
                 />
               </div>
@@ -575,16 +544,16 @@ export function HospitalStoryLanding() {
                           onClick={() => jumpToChapter(idx)}
                           className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-teal-500 text-slate-950 shadow-sm'
+                              ? 'bg-[var(--accent)] text-white shadow-xs'
                               : isPassed
-                                ? 'bg-slate-950/55 text-teal-200 border border-teal-400/35 hover:bg-slate-950/75'
-                                : 'bg-slate-950/40 text-slate-200/85 border border-white/15 hover:bg-slate-950/65'
+                                ? 'bg-white/90 text-[var(--accent)] border border-[var(--accent-border)] hover:bg-white'
+                                : 'bg-white/75 backdrop-blur-sm text-[var(--text-secondary)] border border-[var(--line)] hover:bg-white'
                           }`}
                         >
                           {chapter.stepNumber} {chapter.shortLabel}
                         </button>
                         {idx < totalChapters - 1 && (
-                          <ArrowRight className="h-3 w-3 text-white/45 shrink-0" />
+                          <ArrowRight className="h-3 w-3 text-slate-500/60 shrink-0" />
                         )}
                       </React.Fragment>
                     );
@@ -592,22 +561,22 @@ export function HospitalStoryLanding() {
                 </div>
 
                 {/* Indikator Ringkas Mobile */}
-                <div className="flex md:hidden items-center gap-1.5 text-[11px] font-semibold text-white/95 bg-slate-950/50 backdrop-blur-sm border border-white/15 rounded-full px-3 py-1">
+                <div className="flex md:hidden items-center gap-1.5 text-[11px] font-semibold text-[var(--text)] bg-white/90 backdrop-blur-sm border border-[var(--line)] rounded-full px-3 py-1">
                   <span>
                     {activeChapter.stepNumber}/{totalChapters}
                   </span>
-                  <span className="text-white/50">·</span>
+                  <span className="text-[var(--text-muted)]">·</span>
                   <span>{activeChapter.shortLabel}</span>
                 </div>
 
-                {/* Kontrol Navigasi & Petunjuk Gulir */}
+                {/* Kontrol Navigasi Cepat */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => jumpToChapter(activeChapterIndex - 1)}
                     disabled={activeChapterIndex === 0}
                     aria-label="Tahap sebelumnya"
-                    className="h-8 w-8 rounded-full bg-slate-950/55 hover:bg-slate-950/80 disabled:opacity-35 border border-white/20 text-white inline-flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+                    className="h-8 w-8 rounded-full bg-white/90 hover:bg-white disabled:opacity-40 border border-[var(--line)] text-[var(--text)] inline-flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                   </button>
@@ -615,18 +584,18 @@ export function HospitalStoryLanding() {
                     <button
                       type="button"
                       onClick={() => jumpToChapter(activeChapterIndex + 1)}
-                      className="h-8 px-3 rounded-full bg-slate-950/60 hover:bg-slate-950/85 border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-full bg-white/92 hover:bg-white border border-[var(--line)] text-[var(--text)] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
                     >
                       <span>
                         Lanjut: {STORY_CHAPTERS[activeChapterIndex + 1].shortLabel}
                       </span>
-                      <ArrowRight className="h-3.5 w-3.5 text-teal-300" />
+                      <ArrowRight className="h-3.5 w-3.5 text-[var(--accent)]" />
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => jumpToElement('masuk-workspace')}
-                      className="h-8 px-3.5 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <span>Masuk Sistem</span>
                       <ArrowDown className="h-3.5 w-3.5" />
