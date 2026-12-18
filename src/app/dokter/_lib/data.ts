@@ -1,3 +1,4 @@
+import { roleHeaders } from '@/lib/access-matrix';
 import {
   MOCK_LAB_ORDERS,
   MOCK_LAB_RESULTS,
@@ -257,6 +258,120 @@ export async function submitLabOrder(
     return {
       ok: false,
       error: 'Terjadi kesalahan jaringan saat mengirim order.',
+    };
+  }
+}
+
+export interface EditOrderPayload {
+  orderId: string;
+  loinc_code: string;
+  priority: OrderPriority;
+  clinical_notes: string;
+  actor_name: string;
+  actor_role: string;
+}
+
+/** Mengedit order CPOE yang masih berstatus `ordered` via `PATCH /api/orders/[id]`. */
+export async function editLabOrder(
+  payload: EditOrderPayload
+): Promise<SubmitOrderResult> {
+  try {
+    const response = await fetch(
+      `/api/orders/${encodeURIComponent(payload.orderId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...roleHeaders(payload.actor_role),
+        },
+        body: JSON.stringify({
+          action: 'edit',
+          loinc_code: payload.loinc_code,
+          priority: payload.priority,
+          clinical_notes: payload.clinical_notes,
+          actor_name: payload.actor_name,
+          actor_role: payload.actor_role,
+        }),
+      }
+    );
+    const json = (await response.json()) as {
+      data?: LabOrder;
+      source?: DataSource;
+      error?: string;
+      detail?: string;
+    };
+    if (!response.ok || !json.data) {
+      return {
+        ok: false,
+        error:
+          [json.error, json.detail].filter(Boolean).join(': ') ||
+          'Gagal memperbarui order.',
+      };
+    }
+    return {
+      ok: true,
+      order: json.data,
+      source: json.source === 'supabase' ? 'supabase' : 'mock-fallback',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Terjadi kesalahan jaringan saat memperbarui order.',
+    };
+  }
+}
+
+export interface CancelOrderPayload {
+  orderId: string;
+  reason: string;
+  actor_name: string;
+  actor_role: string;
+}
+
+/** Membatalkan order CPOE (sebelum masuk proses analisis) via `PATCH /api/orders/[id]`. */
+export async function cancelLabOrder(
+  payload: CancelOrderPayload
+): Promise<SubmitOrderResult> {
+  try {
+    const response = await fetch(
+      `/api/orders/${encodeURIComponent(payload.orderId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...roleHeaders(payload.actor_role),
+        },
+        body: JSON.stringify({
+          action: 'cancel',
+          reason: payload.reason,
+          actor_name: payload.actor_name,
+          actor_role: payload.actor_role,
+        }),
+      }
+    );
+    const json = (await response.json()) as {
+      data?: LabOrder;
+      source?: DataSource;
+      error?: string;
+      detail?: string;
+    };
+    if (!response.ok || !json.data) {
+      return {
+        ok: false,
+        error:
+          [json.error, json.detail].filter(Boolean).join(': ') ||
+          'Gagal membatalkan order.',
+      };
+    }
+    return {
+      ok: true,
+      order: json.data,
+      source: json.source === 'supabase' ? 'supabase' : 'mock-fallback',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Terjadi kesalahan jaringan saat membatalkan order.',
     };
   }
 }

@@ -96,6 +96,7 @@ export default function DokterPortalPage() {
     lastSyncedAt,
     refresh,
     addLocalOrder,
+    patchLocalOrder,
   } = useDokterData();
 
   const [activeTab, setActiveTab] = useState<DokterTab>('order');
@@ -452,11 +453,20 @@ export default function DokterPortalPage() {
               <TatWatchlist orders={orders} onOpen={openOrder} />
               <ResultHistory
                 orders={orders}
+                catalog={catalog}
                 expandedId={expandedId}
                 onExpand={setExpandedId}
                 onPrint={openPrint}
                 actorName={identity.actorName}
                 actorRole={currentRole}
+                canManageOrders={canCreateOrder}
+                onOrderMutated={(updated, persisted) => {
+                  if (persisted) {
+                    refresh();
+                  } else {
+                    patchLocalOrder(updated);
+                  }
+                }}
               />
             </div>
           )}

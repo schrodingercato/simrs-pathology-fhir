@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Ban,
   Check,
   CheckCheck,
   ChevronDown,
@@ -9,10 +10,13 @@ import {
   Clock,
   Download,
   FileText,
+  Lock,
   Microscope,
+  Pencil,
   Printer,
   Search,
   TestTube2,
+  X,
 } from 'lucide-react';
 import { evaluateTatStatus } from '@/lib/clinical';
 import { cn, formatDateTime } from '@/lib/utils';
@@ -22,9 +26,10 @@ import {
   isCriticalFlag,
   PATHOLOGY_LABEL,
 } from '../_lib/format';
-import { recordDokterAudit } from '../_lib/data';
+import { cancelLabOrder, editLabOrder, recordDokterAudit } from '../_lib/data';
 import { useReviewedResults } from '../_hooks/useReviewedResults';
 import { computeDeltaCheck, formatDeltaPercent } from '../_lib/delta';
+import type { LabOrder, LoincTest, OrderPriority } from '@/types/simrs';
 import type { OrderRecord, PathologyFilter } from '../_lib/types';
 import { FlagBadge, PriorityBadge, StatusBadge, ToneBadge } from './Badges';
 import { DeltaBadge, DeltaCheckPanel } from './DeltaCheck';
@@ -89,20 +94,33 @@ function toCsvCell(value: unknown): string {
  * Value merah mencolok, rincian sinoptik PA, grafik tren PK, dan pelacak
  * status order end-to-end.
  */
+const CANCEL_REASON_PRESETS = [
+  'Salah pilih pemeriksaan',
+  'Duplikasi order',
+  'Perubahan rencana klinis',
+  'Pasien pulang / menolak tindakan',
+] as const;
+
 export function ResultHistory({
   orders,
+  catalog,
   expandedId,
   onExpand,
   onPrint,
   actorName,
   actorRole,
+  canManageOrders = false,
+  onOrderMutated,
 }: {
   orders: OrderRecord[];
+  catalog: LoincTest[];
   expandedId: string | null;
   onExpand: (id: string | null) => void;
   onPrint: (orderId: string) => void;
   actorName: string;
   actorRole: string;
+  canManageOrders?: boolean;
+  onOrderMutated?: (updated: LabOrder, persisted: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<PathologyFilter>('all');
@@ -113,7 +131,140 @@ export function ResultHistory({
   const [rangeSince, setRangeSince] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [editLoinc, setEditLoinc] = useState('');
+  const [editPriority, setEditPriority] = useState<OrderPriority>('routine');
+  const [editNotes, setEditNotes] = useState('');
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [mutatingOrder, setMutatingOrder] = useState(false);
+  const [actionBanner, setActionBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const { reviewedAt, isUnreviewed, markReviewed } = useReviewedResults(actorName);
+
+  const openEditForm = (order: OrderRecord) => {
+    setCancellingOrderId(null);
+    setActionBanner(null);
+    setEditingOrderId(order.id);
+    setEditLoinc(order.loinc_code);
+    setEditPriority(order.priority);
+    setEditNotes(order.clinical_notes ?? '');
+  };
+
+  const openCancelForm = (order: OrderRecord) => {
+    setEditingOrderId(null);
+    setActionBanner(null);
+    setCancellingOrderId(order.id);
+    setCancelReason('');
+  };
+
+  const handleSaveEdit = async (order: OrderRecord) => {
+    setMutatingOrder(true);
+    setActionBanner(null);
+
+    if (order.isLocal) {
+      const nextTest = catalog.find((c) => c.code === editLoinc) ?? order.loinc_test;
+      onOrderMutated?.(
+        {
+          ...order,
+          loinc_code: editLoinc,
+          loinc_test: nextTest,
+          priority: editPriority,
+          clinical_notes: editNotes.trim() || null,
+        },
+        false
+      );
+      setEditingOrderId(null);
+      setActionBanner({
+        type: 'success',
+        text: `Order ${order.order_number} berhasil diperbarui.`,
+      });
+      setMutatingOrder(false);
+      return;
+    }
+
+    const res = await editLabOrder({
+      orderId: order.id,
+      loinc_code: editLoinc,
+      priority: editPriority,
+      clinical_notes: editNotes.trim(),
+      actor_name: actorName,
+      actor_role: actorRole,
+    });
+    setMutatingOrder(false);
+    if (!res.ok || !res.order) {
+      setActionBanner({
+        type: 'error',
+        text: res.error ?? 'Gagal menyimpan perubahan order.',
+      });
+      return;
+    }
+    setEditingOrderId(null);
+    setActionBanner({
+      type: 'success',
+      text: `Order ${order.order_number} berhasil diperbarui dan tercatat di Audit Trail.`,
+    });
+    onOrderMutated?.(res.order, res.source === 'supabase');
+  };
+
+  const handleConfirmCancel = async (order: OrderRecord) => {
+    const trimmed = cancelReason.trim();
+    if (trimmed.length < 3) {
+      setActionBanner({
+        type: 'error',
+        text: 'Masukkan alasan pembatalan order (minimal 3 karakter).',
+      });
+      return;
+    }
+    setMutatingOrder(true);
+    setActionBanner(null);
+
+    if (order.isLocal) {
+      const stamp = `[DIBATALKAN oleh ${actorName}: ${trimmed}]`;
+      onOrderMutated?.(
+        {
+          ...order,
+          status: 'rejected',
+          clinical_notes: order.clinical_notes
+            ? `${order.clinical_notes} | ${stamp}`
+            : stamp,
+        },
+        false
+      );
+      setCancellingOrderId(null);
+      setCancelReason('');
+      setActionBanner({
+        type: 'success',
+        text: `Order ${order.order_number} telah dibatalkan.`,
+      });
+      setMutatingOrder(false);
+      return;
+    }
+
+    const res = await cancelLabOrder({
+      orderId: order.id,
+      reason: trimmed,
+      actor_name: actorName,
+      actor_role: actorRole,
+    });
+    setMutatingOrder(false);
+    if (!res.ok || !res.order) {
+      setActionBanner({
+        type: 'error',
+        text: res.error ?? 'Gagal membatalkan order.',
+      });
+      return;
+    }
+    setCancellingOrderId(null);
+    setCancelReason('');
+    setActionBanner({
+      type: 'success',
+      text: `Order ${order.order_number} dibatalkan dan tercatat di Audit Trail.`,
+    });
+    onOrderMutated?.(res.order, res.source === 'supabase');
+  };
 
   const handleMarkReviewed = (targets: OrderRecord[]) => {
     const pending = targets.filter(isUnreviewed);
@@ -258,6 +409,28 @@ export function ResultHistory({
             </button>
           </span>
         </div>
+
+        {actionBanner && (
+          <div
+            role={actionBanner.type === 'error' ? 'alert' : 'status'}
+            className={cn(
+              'rounded-[var(--radius-control)] border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2',
+              actionBanner.type === 'error'
+                ? 'border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] text-[var(--color-critical)]'
+                : 'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+            )}
+          >
+            <span>{actionBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setActionBanner(null)}
+              className="hover:opacity-75 cursor-pointer"
+              aria-label="Tutup notifikasi"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
           <div className="relative md:col-span-3">
@@ -566,7 +739,208 @@ export function ResultHistory({
                       </div>
                     </div>
 
+                    {/* Form Inline Edit Order (Khusus Dokter Pengirim saat status masih ordered) */}
+                    {canManageOrders && editingOrderId === order.id && (
+                      <div className="rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)]/50 p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-[var(--color-ink)] inline-flex items-center gap-1.5">
+                            <Pencil className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+                            Edit Order {order.order_number} (sebelum spesimen diterima lab)
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setEditingOrderId(null)}
+                            className="text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label
+                              htmlFor={`edit-loinc-${order.id}`}
+                              className="block text-[11px] font-semibold text-[var(--color-ink-2)] mb-1"
+                            >
+                              Pemeriksaan (LOINC)
+                            </label>
+                            <select
+                              id={`edit-loinc-${order.id}`}
+                              value={editLoinc}
+                              onChange={(e) => setEditLoinc(e.target.value)}
+                              className="w-full h-9 px-2.5 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-white text-xs text-[var(--color-ink)]"
+                            >
+                              {catalog.map((t) => (
+                                <option key={t.code} value={t.code}>
+                                  {t.code} — {t.test_name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor={`edit-prio-${order.id}`}
+                              className="block text-[11px] font-semibold text-[var(--color-ink-2)] mb-1"
+                            >
+                              Prioritas Klinis
+                            </label>
+                            <select
+                              id={`edit-prio-${order.id}`}
+                              value={editPriority}
+                              onChange={(e) =>
+                                setEditPriority(e.target.value as OrderPriority)
+                              }
+                              className="w-full h-9 px-2.5 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-white text-xs text-[var(--color-ink)]"
+                            >
+                              <option value="routine">Routine (SLA 4 jam)</option>
+                              <option value="urgent">Urgent (SLA 2 jam)</option>
+                              <option value="stat">STAT / Cito (SLA 60 mnt)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`edit-notes-${order.id}`}
+                            className="block text-[11px] font-semibold text-[var(--color-ink-2)] mb-1"
+                          >
+                            Indikasi / Catatan Klinis
+                          </label>
+                          <input
+                            id={`edit-notes-${order.id}`}
+                            type="text"
+                            value={editNotes}
+                            onChange={(e) => setEditNotes(e.target.value)}
+                            placeholder="Perbarui indikasi klinis atau diagnosis kerja..."
+                            className="w-full h-9 px-2.5 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-white text-xs text-[var(--color-ink)]"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingOrderId(null)}
+                            className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-white text-xs font-semibold text-[var(--color-ink-2)] cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={mutatingOrder}
+                            onClick={() => void handleSaveEdit(order)}
+                            className="h-8 px-3.5 rounded-[var(--radius-control)] bg-[var(--color-accent)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {mutatingOrder ? 'Menyimpan...' : 'Simpan Perubahan'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Form Inline Batalkan Order (Khusus Dokter Pengirim sebelum analisis berjalan) */}
+                    {canManageOrders && cancellingOrderId === order.id && (
+                      <div className="rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)]/70 p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-[var(--color-critical)] inline-flex items-center gap-1.5">
+                            <Ban className="h-3.5 w-3.5" />
+                            Batalkan Order {order.order_number}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setCancellingOrderId(null)}
+                            className="text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {CANCEL_REASON_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setCancelReason(preset)}
+                              className={cn(
+                                'px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer',
+                                cancelReason === preset
+                                  ? 'bg-[var(--color-critical)] text-white border-[var(--color-critical)]'
+                                  : 'bg-white text-[var(--color-ink-2)] border-[var(--color-rule)] hover:border-[var(--color-critical-rule)]'
+                              )}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`cancel-reason-${order.id}`}
+                            className="block text-[11px] font-semibold text-[var(--color-ink-2)] mb-1"
+                          >
+                            Alasan Pembatalan (wajib tercatat di Audit Trail)
+                          </label>
+                          <input
+                            id={`cancel-reason-${order.id}`}
+                            type="text"
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            placeholder="Tuliskan alasan pembatalan order..."
+                            className="w-full h-9 px-2.5 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-white text-xs text-[var(--color-ink)]"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCancellingOrderId(null)}
+                            className="h-8 px-3 rounded-[var(--radius-control)] border border-[var(--color-rule-strong)] bg-white text-xs font-semibold text-[var(--color-ink-2)] cursor-pointer"
+                          >
+                            Kembali
+                          </button>
+                          <button
+                            type="button"
+                            disabled={mutatingOrder || cancelReason.trim().length < 3}
+                            onClick={() => void handleConfirmCancel(order)}
+                            className="h-8 px-3.5 rounded-[var(--radius-control)] bg-[var(--color-critical)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {mutatingOrder ? 'Membatalkan...' : 'Konfirmasi Batalkan Order'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center justify-end gap-2">
+                      {canManageOrders && order.status === 'ordered' && (
+                        <button
+                          type="button"
+                          onClick={() => openEditForm(order)}
+                          className="h-9 px-3.5 rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-xs font-semibold text-[var(--color-accent)] inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit Order
+                        </button>
+                      )}
+                      {canManageOrders &&
+                        (order.status === 'ordered' ||
+                          order.status === 'specimen_collected') && (
+                          <button
+                            type="button"
+                            onClick={() => openCancelForm(order)}
+                            className="h-9 px-3.5 rounded-[var(--radius-control)] border border-[var(--color-critical-rule)] bg-[var(--color-critical-soft)] text-xs font-semibold text-[var(--color-critical)] inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                            Batalkan Order
+                          </button>
+                        )}
+                      {canManageOrders &&
+                        !['ordered', 'specimen_collected', 'rejected'].includes(
+                          order.status
+                        ) && (
+                          <span className="mr-auto text-[11px] text-[var(--color-muted)] inline-flex items-center gap-1">
+                            <Lock className="h-3 w-3" />
+                            Order terkunci (sudah diproses lab / final)
+                          </span>
+                        )}
                       {result &&
                         (reviewedAt(order) ? (
                           <span className="mr-auto text-[11px] text-[var(--color-muted)] inline-flex items-center gap-1">

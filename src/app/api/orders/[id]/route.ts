@@ -1,19 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canAct, resolveRequestRole } from '@/lib/access-matrix';
+import { recordAuditLog } from '@/lib/audit';
 import { evaluateTatStatus } from '@/lib/clinical';
 import {
   MOCK_AUDIT_LOGS,
   MOCK_LAB_ORDERS,
   MOCK_LAB_RESULTS,
+  MOCK_LOINC_CATALOG,
   MOCK_SPECIMENS,
 } from '@/lib/mock-data';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import type { AuditLog, LabOrder, LabResult, Specimen } from '@/types/simrs';
+import type {
+  AuditLog,
+  LabOrder,
+  LabResult,
+  OrderPriority,
+  Specimen,
+} from '@/types/simrs';
 import {
   ALLOWED_STATUS_TRANSITIONS,
+  ORDER_PRIORITIES,
   ORDER_STATUS_LABEL,
+  badRequest,
+  conflict,
+  isLoincCode,
+  isOrderPriority,
   isUuid,
   notFound,
+  readJsonBody,
   serverError,
+  trimOrNull,
 } from '../_lib/helpers';
 
 /**
@@ -124,4 +140,287 @@ export async function GET(
     },
     (auditData as AuditLog[] | null) ?? []
   );
+}
+
+/**
+ * PATCH /api/orders/[id]
+ * Mengedit atau membatalkan order CPOE dari Portal Dokter Pengirim.
+ * - action: 'edit'   -> hanya saat status === 'ordered' (sebelum spesimen diterima)
+ * - action: 'cancel' -> saat status 'ordered' atau 'specimen_collected' (wajib alasan)
+ */
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id: rawId } = await params;
+  const id = decodeURIComponent(rawId).trim();
+  const byUuid = isUuid(id);
+
+  const body = await readJsonBody(request);
+  if (!body) {
+    return badRequest('Body request harus berupa objek JSON yang valid.');
+  }
+
+  const callerRole = resolveRequestRole(request.headers, body.actor_role);
+  if (!canAct(callerRole, 'portal_dokter')) {
+    await recordAuditLog({
+      actorName: trimOrNull(body.actor_name) ?? 'Pengguna Tidak Berwenang',
+      actorRole: callerRole ?? 'Tidak diketahui',
+      action: 'ORDER_MODIFY_DENIED',
+      resourceType: 'lab_orders',
+      resourceId: id,
+      metadata: { action: body.action ?? 'unknown', reason: 'role_not_allowed' },
+    });
+    return NextResponse.json(
+      {
+        error:
+          'Hanya Dokter Pengirim yang berwenang mengubah atau membatalkan order CPOE.',
+      },
+      { status: 403 }
+    );
+  }
+
+  const action = body.action === 'cancel' ? 'cancel' : body.action === 'edit' ? 'edit' : null;
+  if (!action) {
+    return badRequest("Parameter `action` wajib bernilai 'edit' atau 'cancel'.");
+  }
+
+  const actorName = trimOrNull(body.actor_name) ?? 'Dokter Pengirim';
+
+  // ---- Ambil order saat ini -------------------------------------------------
+  let current: LabOrder | null = null;
+  if (!isSupabaseConfigured) {
+    current =
+      MOCK_LAB_ORDERS.find((o) =>
+        byUuid ? o.id === id : o.order_number === id
+      ) ?? null;
+  } else {
+    const { data, error } = await supabase
+      .from('lab_orders')
+      .select('*, patient:patients(*), loinc_test:loinc_catalog(*)')
+      .eq(byUuid ? 'id' : 'order_number', id)
+      .maybeSingle();
+    if (error) return serverError('Gagal mengambil data order.', error.message);
+    current = data as LabOrder | null;
+  }
+
+  if (!current) {
+    return notFound(`Order ${id} tidak ditemukan.`);
+  }
+
+  // ---- AKSI 1: EDIT ORDER (hanya saat status masih 'ordered') ---------------
+  if (action === 'edit') {
+    if (current.status !== 'ordered') {
+      return conflict(
+        `Order ${current.order_number} tidak dapat diedit karena statusnya sudah "${ORDER_STATUS_LABEL[current.status]}". Perubahan hanya diizinkan sebelum spesimen diterima lab.`
+      );
+    }
+
+    const nextLoinc = trimOrNull(body.loinc_code) ?? current.loinc_code;
+    const nextPriorityInput = body.priority ?? current.priority;
+    const nextNotes =
+      body.clinical_notes !== undefined
+        ? trimOrNull(body.clinical_notes)
+        : current.clinical_notes;
+
+    const fieldErrors: Record<string, string> = {};
+    if (!isLoincCode(nextLoinc)) {
+      fieldErrors.loinc_code = 'Format kode LOINC tidak valid.';
+    }
+    if (!isOrderPriority(nextPriorityInput)) {
+      fieldErrors.priority = `Harus salah satu dari: ${ORDER_PRIORITIES.join(', ')}.`;
+    }
+    if (nextNotes && nextNotes.length > 2000) {
+      fieldErrors.clinical_notes = 'Catatan klinis maksimal 2000 karakter.';
+    }
+    if (Object.keys(fieldErrors).length > 0) {
+      return badRequest('Validasi edit order gagal.', { fields: fieldErrors });
+    }
+
+    const validPriority = nextPriorityInput as OrderPriority;
+
+    if (!isSupabaseConfigured) {
+      const mockTest = MOCK_LOINC_CATALOG.find((l) => l.code === nextLoinc);
+      if (!mockTest) {
+        return notFound(`Kode LOINC ${nextLoinc} tidak ditemukan di katalog.`);
+      }
+      const updated: LabOrder = {
+        ...current,
+        loinc_code: nextLoinc,
+        loinc_test: mockTest,
+        priority: validPriority,
+        clinical_notes: nextNotes,
+      };
+      const audit = await recordAuditLog({
+        actorName,
+        actorRole: callerRole as string,
+        action: 'EDIT_LAB_ORDER',
+        resourceType: 'lab_orders',
+        resourceId: current.order_number,
+        metadata: {
+          order_id: current.id,
+          before: {
+            loinc_code: current.loinc_code,
+            priority: current.priority,
+            clinical_notes: current.clinical_notes,
+          },
+          after: {
+            loinc_code: nextLoinc,
+            priority: validPriority,
+            clinical_notes: nextNotes,
+          },
+          mode: 'mock-fallback',
+        },
+      });
+      return NextResponse.json({
+        source: 'mock-fallback',
+        data: updated,
+        audit: audit.log,
+      });
+    }
+
+    // Pastikan kode LOINC valid di Supabase
+    if (nextLoinc !== current.loinc_code) {
+      const { data: loincRow } = await supabase
+        .from('loinc_catalog')
+        .select('code')
+        .eq('code', nextLoinc)
+        .maybeSingle();
+      if (!loincRow) {
+        return notFound(`Kode LOINC ${nextLoinc} tidak terdaftar di katalog.`);
+      }
+    }
+
+    const { data: updated, error: updateErr } = await supabase
+      .from('lab_orders')
+      .update({
+        loinc_code: nextLoinc,
+        priority: validPriority,
+        clinical_notes: nextNotes,
+      })
+      .eq('id', current.id)
+      .eq('status', 'ordered')
+      .select('*, patient:patients(*), loinc_test:loinc_catalog(*)')
+      .maybeSingle();
+
+    if (updateErr) {
+      return serverError('Gagal menyimpan perubahan order.', updateErr.message);
+    }
+    if (!updated) {
+      return conflict(
+        'Status order sudah berubah oleh petugas lab. Muat ulang halaman lalu periksa kembali.'
+      );
+    }
+
+    const audit = await recordAuditLog({
+      actorName,
+      actorRole: callerRole as string,
+      action: 'EDIT_LAB_ORDER',
+      resourceType: 'lab_orders',
+      resourceId: current.order_number,
+      metadata: {
+        order_id: current.id,
+        before: {
+          loinc_code: current.loinc_code,
+          priority: current.priority,
+          clinical_notes: current.clinical_notes,
+        },
+        after: {
+          loinc_code: nextLoinc,
+          priority: validPriority,
+          clinical_notes: nextNotes,
+        },
+      },
+    });
+
+    return NextResponse.json({
+      source: 'supabase',
+      data: updated,
+      audit: audit.log,
+    });
+  }
+
+  // ---- AKSI 2: BATALKAN ORDER (saat 'ordered' atau 'specimen_collected') ----
+  if (!['ordered', 'specimen_collected'].includes(current.status)) {
+    return conflict(
+      `Order ${current.order_number} tidak dapat dibatalkan karena sudah berstatus "${ORDER_STATUS_LABEL[current.status]}".`
+    );
+  }
+
+  const reason = trimOrNull(body.reason);
+  if (!reason || reason.length < 3) {
+    return badRequest('Alasan pembatalan wajib diisi (minimal 3 karakter).');
+  }
+
+  const cancelStamp = `[DIBATALKAN oleh ${actorName}: ${reason}]`;
+  const mergedNotes = current.clinical_notes
+    ? `${current.clinical_notes} | ${cancelStamp}`
+    : cancelStamp;
+
+  if (!isSupabaseConfigured) {
+    const updated: LabOrder = {
+      ...current,
+      status: 'rejected',
+      clinical_notes: mergedNotes,
+    };
+    const audit = await recordAuditLog({
+      actorName,
+      actorRole: callerRole as string,
+      action: 'CANCEL_LAB_ORDER',
+      resourceType: 'lab_orders',
+      resourceId: current.order_number,
+      metadata: {
+        order_id: current.id,
+        from_status: current.status,
+        to_status: 'rejected',
+        reason,
+        mode: 'mock-fallback',
+      },
+    });
+    return NextResponse.json({
+      source: 'mock-fallback',
+      data: updated,
+      audit: audit.log,
+    });
+  }
+
+  const { data: cancelled, error: cancelErr } = await supabase
+    .from('lab_orders')
+    .update({
+      status: 'rejected',
+      clinical_notes: mergedNotes,
+    })
+    .eq('id', current.id)
+    .eq('status', current.status)
+    .select('*, patient:patients(*), loinc_test:loinc_catalog(*)')
+    .maybeSingle();
+
+  if (cancelErr) {
+    return serverError('Gagal membatalkan order.', cancelErr.message);
+  }
+  if (!cancelled) {
+    return conflict(
+      'Status order sudah berubah oleh petugas lain. Muat ulang data lalu coba lagi.'
+    );
+  }
+
+  const audit = await recordAuditLog({
+    actorName,
+    actorRole: callerRole as string,
+    action: 'CANCEL_LAB_ORDER',
+    resourceType: 'lab_orders',
+    resourceId: current.order_number,
+    metadata: {
+      order_id: current.id,
+      from_status: current.status,
+      to_status: 'rejected',
+      reason,
+    },
+  });
+
+  return NextResponse.json({
+    source: 'supabase',
+    data: cancelled,
+    audit: audit.log,
+  });
 }

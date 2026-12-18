@@ -73,6 +73,46 @@ export function useDokterData() {
     [bundle.patients, bundle.catalog]
   );
 
+  /** Memperbarui order di state lokal (berguna pada mode demo/fallback). */
+  const patchLocalOrder = useCallback(
+    (updated: LabOrder) => {
+      const enriched: OrderRecord = {
+        ...updated,
+        patient:
+          updated.patient ??
+          bundle.patients.find((p) => p.id === updated.patient_id),
+        loinc_test:
+          updated.loinc_test ??
+          bundle.catalog.find((c) => c.code === updated.loinc_code),
+        result: null,
+        specimen: null,
+        isLocal: true,
+      };
+      setLocalOrders((prev) => {
+        const exists = prev.some((o) => o.id === updated.id);
+        return exists
+          ? prev.map((o) => (o.id === updated.id ? { ...o, ...enriched } : o))
+          : [enriched, ...prev];
+      });
+      setBundle((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) =>
+          o.id === updated.id
+            ? {
+                ...o,
+                ...updated,
+                loinc_test:
+                  updated.loinc_test ??
+                  prev.catalog.find((c) => c.code === updated.loinc_code) ??
+                  o.loinc_test,
+              }
+            : o
+        ),
+      }));
+    },
+    [bundle.patients, bundle.catalog]
+  );
+
   const orders = useMemo(() => {
     const knownIds = new Set(bundle.orders.map((o) => o.id));
     const pending = localOrders.filter((o) => !knownIds.has(o.id));
@@ -89,5 +129,6 @@ export function useDokterData() {
     lastSyncedAt,
     refresh,
     addLocalOrder,
+    patchLocalOrder,
   };
 }
