@@ -4,42 +4,166 @@ import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowRight,
   Building2,
   Check,
+  CheckCircle2,
   Database,
   FlaskConical,
   LogIn,
+  Microscope,
   Network,
   ShieldCheck,
   Stethoscope,
   UserPlus,
 } from 'lucide-react';
-import { HospitalStoryCanvas } from '@/components/HospitalStoryCanvas';
+import {
+  HospitalStoryCanvas,
+  type StorySceneAsset,
+} from '@/components/HospitalStoryCanvas';
 import { ROLE_IDENTITIES, useUserRole } from '@/components/RoleProvider';
 import type { UserRole } from '@/types/simrs';
 
-const STORY_CHAPTERS = [
+interface StoryChapter extends StorySceneAsset {
+  stepNumber: string;
+  shortLabel: string;
+  roleBadge: string;
+  headline: string;
+  narrative: string;
+  handoffFrom: string;
+  handoffPayload: string;
+  handoffTo: string;
+  highlights: [string, string];
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const STORY_CHAPTERS: StoryChapter[] = [
   {
-    id: 'bab-rumah-sakit',
-    label: 'Rumah Sakit',
-    title: 'Ekosistem SIMRS Patologi Terpadu',
-    body: 'Dari permintaan dokter di poli dan IGD hingga verifikasi hasil patologi, seluruh siklus klinis berjalan dalam satu alur terukur dan terekam otomatis.',
-    detail: 'Standar internasional HL7 FHIR R4, LOINC, dan SNOMED CT.',
+    id: 'bab-admin-simrs',
+    stepNumber: '01',
+    shortLabel: 'Admin RS',
+    roleBadge: 'Admin SIMRS · Pintu Masuk Pasien',
+    headline: 'Satu kali daftar, terekam di seluruh unit.',
+    narrative:
+      'Pasien datang membawa keluhan klinis. Admin mendaftarkan identitas dan menerbitkan satu Nomor Rekam Medis (RM) — sejak detik ini, poli, laboratorium, hingga ruang patologi membaca profil pasien yang sama tanpa tulis ulang.',
+    handoffFrom: 'Admin SIMRS',
+    handoffPayload: 'Nomor RM & Profil Pasien',
+    handoffTo: 'Dokter Pengirim',
+    highlights: [
+      'Identitas tunggal bebas duplikasi',
+      'Siap diakses langsung oleh dokter pemeriksa',
+    ],
+    icon: Building2,
+    imageSrc: '/images/story/scene-1-admin-hospital.jpg',
+    imageAlt: 'Render 3D gedung rumah sakit modern dengan atrium kaca putih dan teal',
+    focalOrigin: '64% 48%',
+    mobileObjectPosition: 'object-[60%_center]',
   },
   {
-    id: 'bab-lab-patologi',
-    label: 'Lab Patologi',
-    title: 'Presisi Analis di Ruang Laboratorium Patologi',
-    body: 'Kamera menyorot meja kerja analis laboratorium: validasi barcode spesimen pre-analitik, pembacaan preparat mikroskopis H&E, serta integrasi instrumen analyzer.',
-    detail: 'Pemantauan Turnaround Time (TAT) sesuai SLA rumah sakit.',
+    id: 'bab-dokter-cpoe',
+    stepNumber: '02',
+    shortLabel: 'Dokter',
+    roleBadge: 'Dokter Pengirim · Order CPOE Patologi',
+    headline: 'Dokter memesan tes langsung dari ruang periksa.',
+    narrative:
+      'Usai memeriksa pasien, dokter memilih pemeriksaan Patologi Klinik (seperti Troponin I atau HbA1c) maupun Patologi Anatomi (biopsi jaringan). Order langsung membawa kode standar LOINC serta prioritas Rutin, Urgent, atau STAT.',
+    handoffFrom: 'Dokter Pengirim',
+    handoffPayload: 'Order CPOE + Kode LOINC',
+    handoffTo: 'Analis Lab / ATLM',
+    highlights: [
+      'Katalog terstandar LOINC & SNOMED CT',
+      'Timer SLA / Turnaround Time langsung berjalan',
+    ],
+    icon: Stethoscope,
+    imageSrc: '/images/story/scene-2-dokter-cpoe.jpg',
+    imageAlt: 'Render 3D ruang kerja dokter pengirim dengan monitor klinis dan stetoskop',
+    focalOrigin: '70% 52%',
+    mobileObjectPosition: 'object-[72%_center]',
   },
   {
-    id: 'bab-interoperabilitas',
-    label: 'Standar FHIR',
-    title: 'Interoperabilitas SATUSEHAT & Keselamatan Pasien',
-    body: 'Setiap nilai kritis langsung memicu protokol Read-Back KARS/JCI kepada DPJP, sementara payload ServiceRequest siap disinkronkan ke SATUSEHAT Kemenkes RI.',
-    detail: 'Setiap tindakan klinis tercatat pada jejak audit permanen.',
+    id: 'bab-analis-lab',
+    stepNumber: '03',
+    shortLabel: 'Analis Lab',
+    roleBadge: 'Analis Lab / ATLM · Pra-Analitik & Uji',
+    headline: 'Sampel dilabeli barcode dan dicek mutunya.',
+    narrative:
+      'Di ruang laboratorium, analis mengambil sampel darah atau jaringan, memindai barcode unik agar tidak tertukar, lalu memeriksa kelayakan spesimen (layak, hemolisis, atau kurang volume) sebelum diproses di analyzer.',
+    handoffFrom: 'Analis Lab / ATLM',
+    handoffPayload: 'Barcode Spesimen & Draf Hasil',
+    handoffTo: 'Dokter Spesialis Patologi',
+    highlights: [
+      'Validasi barcode cegah salah sampel',
+      'Deteksi otomatis angka di luar rujukan',
+    ],
+    icon: FlaskConical,
+    imageSrc: '/images/story/scene-3-analis-lab.jpg',
+    imageAlt: 'Render 3D analis laboratorium memindai tabung vacutainer di dekat analyzer',
+    focalOrigin: '66% 48%',
+    mobileObjectPosition: 'object-[68%_center]',
+  },
+  {
+    id: 'bab-dokter-patologi',
+    stepNumber: '04',
+    shortLabel: 'Patolog',
+    roleBadge: 'Dokter Spesialis Patologi · Mikroskopi & Sign-Off',
+    headline: 'Telaah mikroskopis hingga tanda tangan final.',
+    narrative:
+      'Dokter Sp.PK / Sp.PA memverifikasi kecocokan hasil analyzer maupun foto preparat jaringan H&E. Bila muncul nilai kritis yang mengancam keselamatan pasien, protokol Read-Back KARS/JCI wajib terekam sebelum laporan disahkan.',
+    handoffFrom: 'Dokter Patologi',
+    handoffPayload: 'Laporan Final Terverifikasi',
+    handoffTo: 'IT RS & Dokter Pengirim',
+    highlights: [
+      'Laporan sinoptik PA + unggah foto preparat',
+      'Protokol Read-Back nilai kritis terdokumentasi',
+    ],
+    icon: Microscope,
+    imageSrc: '/images/story/scene-4-patolog-mikroskop.jpg',
+    imageAlt: 'Render 3D mikroskop patologi anatomi dengan preparat kaca H&E berwarna merah muda',
+    focalOrigin: '66% 52%',
+    mobileObjectPosition: 'object-[68%_center]',
+  },
+  {
+    id: 'bab-it-satusehat',
+    stepNumber: '05',
+    shortLabel: 'IT RS',
+    roleBadge: 'IT RS / Interoperabilitas · SATUSEHAT Kemenkes RI',
+    headline: 'Data tervalidasi mengalir aman ke SATUSEHAT.',
+    narrative:
+      'Hanya peran IT RS yang memiliki kewenangan pengiriman lintas sistem. Laporan final dikonversi ke format HL7 FHIR R4 (Encounter, ServiceRequest, Observation), dikirim ke SATUSEHAT, dan setiap aktivitasnya terkunci dalam Jejak Audit.',
+    handoffFrom: 'IT RS / Interoperabilitas',
+    handoffPayload: 'FHIR R4 (201 Created) + Audit Trail',
+    handoffTo: 'Dokter & Rekam Medis Nasional',
+    highlights: [
+      'Matriks hak akses ketat per peran (RBAC)',
+      'Terhubung langsung ke SATUSEHAT Sandbox',
+    ],
+    icon: Network,
+    imageSrc: '/images/story/scene-5-it-satusehat.jpg',
+    imageAlt: 'Render 3D paviliun kaca interoperabilitas data kesehatan HL7 FHIR menuju cloud',
+    focalOrigin: '68% 48%',
+    mobileObjectPosition: 'object-[70%_center]',
+  },
+  {
+    id: 'bab-kembali-dokter',
+    stepNumber: '06',
+    shortLabel: 'Hasil Dokter',
+    roleBadge: 'Kembali ke Dokter Pengirim · Keputusan Terapi',
+    headline: 'Siklus tuntas — hasil siap dipakai merawat pasien.',
+    narrative:
+      'Laporan patologi resmi lengkap dengan grafik tren, peringatan nilai kritis, dan lembar PDF berkop RS langsung muncul di layar dokter pengirim. Sekarang giliran Anda menjajal alurnya lewat Mode Simulasi atau Mode Praktik dari 0.',
+    handoffFrom: 'Alur Selesai',
+    handoffPayload: 'PDF Resmi & Grafik Tren Klinis',
+    handoffTo: 'Ruang Kerja SIMRS',
+    highlights: [
+      'Mode Simulasi: pasien & hasil contoh siap demo',
+      'Mode Praktik: buat akun & latihan mulai dari 0',
+    ],
+    icon: CheckCircle2,
+    imageSrc: '/images/story/scene-6-kembali-dokter.jpg',
+    imageAlt: 'Render 3D meja ruang konsultasi dokter dengan tablet menampilkan laporan terverifikasi',
+    focalOrigin: '66% 52%',
+    mobileObjectPosition: 'object-[66%_center]',
   },
 ];
 
@@ -75,11 +199,18 @@ const ROLE_OPTIONS: Array<{
   },
 ];
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function stageProgress(local: number, start: number, end: number): number {
+  return clamp((local - start) / (end - start), 0, 1);
+}
+
 export function HospitalStoryLanding() {
   const { login } = useUserRole();
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
-  const [activeChapter, setActiveChapter] = useState(0);
 
   // State Mode Entry (Simulasi vs Praktik)
   const [entryMode, setEntryMode] = useState<'simulation' | 'practice'>(
@@ -106,28 +237,83 @@ export function HospitalStoryLanding() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    const handleScroll = () => {
+    let rafId = 0;
+
+    const updateProgress = () => {
+      rafId = 0;
       const track = storyTrackRef.current;
       if (!track) return;
       const rect = track.getBoundingClientRect();
       const scrollable = Math.max(track.offsetHeight - window.innerHeight, 1);
-      const passed = Math.min(Math.max(-rect.top, 0), scrollable);
-      const pct = passed / scrollable;
-      setScrollProgress(pct);
-
-      if (pct < 0.34) setActiveChapter(0);
-      else if (pct < 0.72) setActiveChapter(1);
-      else setActiveChapter(2);
+      const passed = clamp(-rect.top, 0, scrollable);
+      setScrollProgress(passed / scrollable);
     };
 
-    handleScroll();
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleScroll);
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(updateProgress);
+      }
+    };
+
+    updateProgress();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
     return () => {
-      window.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
     };
   }, []);
+
+  const totalChapters = STORY_CHAPTERS.length;
+  const scaled = clamp(scrollProgress, 0, 0.9999) * totalChapters;
+  const activeChapterIndex = Math.min(Math.floor(scaled), totalChapters - 1);
+  const localProgress = scaled - activeChapterIndex;
+  const activeChapter = STORY_CHAPTERS[activeChapterIndex];
+
+  // Pengungkapan bertahap (progressive staggered reveal) di dalam tiap bab:
+  // Bab 1 langsung menampilkan judul & pembuka sejak posisi 0 agar layar pembuka tidak kosong.
+  const isFirstChapter = activeChapterIndex === 0;
+  const isLastChapter = activeChapterIndex === totalChapters - 1;
+
+  const exitFade = isLastChapter
+    ? 1
+    : 1 - stageProgress(localProgress, 0.86, 0.99);
+
+  const beat1In = isFirstChapter
+    ? 1
+    : stageProgress(localProgress, 0.0, 0.16);
+  const beat2In = isFirstChapter
+    ? stageProgress(localProgress, 0.06, 0.28)
+    : stageProgress(localProgress, 0.16, 0.38);
+  const beat3In = isFirstChapter
+    ? stageProgress(localProgress, 0.28, 0.52)
+    : stageProgress(localProgress, 0.40, 0.62);
+  const introHintOpacity = isFirstChapter
+    ? 1 - stageProgress(localProgress, 0.02, 0.14)
+    : 0;
+
+  const beat1Opacity = beat1In * exitFade;
+  const beat2Opacity = beat2In * exitFade;
+  const beat3Opacity = beat3In * exitFade;
+
+  const beat1Y = (1 - beat1In) * 18 - (1 - exitFade) * 12;
+  const beat2Y = (1 - beat2In) * 20 - (1 - exitFade) * 12;
+  const beat3Y = (1 - beat3In) * 22 - (1 - exitFade) * 12;
+
+  const jumpToChapter = (chapterIndex: number) => {
+    const track = storyTrackRef.current;
+    if (!track) return;
+    const clampedIdx = clamp(chapterIndex, 0, totalChapters - 1);
+    const trackTop = track.getBoundingClientRect().top + window.scrollY;
+    const scrollable = Math.max(track.offsetHeight - window.innerHeight, 1);
+    // Lompat ke posisi "sweet spot" (65% bab) sehingga seluruh teks bertahap langsung tampil utuh
+    const targetProgress = (clampedIdx + 0.64) / totalChapters;
+    window.scrollTo({
+      top: trackTop + targetProgress * scrollable,
+      behavior: 'smooth',
+    });
+  };
 
   const jumpToElement = (id: string) => {
     const el = document.getElementById(id);
@@ -193,11 +379,13 @@ export function HospitalStoryLanding() {
     }
   };
 
+  const ActiveIcon = activeChapter.icon;
+
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       {/* Header Navigasi Tetap */}
-      <header className="fixed top-0 inset-x-0 z-30 h-14 bg-[var(--surface)] border-b border-[var(--line)] px-4 sm:px-8 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
+      <header className="fixed top-0 inset-x-0 z-40 h-14 bg-[var(--surface)]/95 backdrop-blur-md border-b border-[var(--line)] px-4 sm:px-8 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 shrink-0">
           <div className="h-8 w-8 rounded-[var(--radius-md)] border border-[var(--line)] bg-white overflow-hidden flex items-center justify-center shrink-0">
             <Image
               src="/images/logo-rs.jpg"
@@ -207,24 +395,32 @@ export function HospitalStoryLanding() {
               className="object-contain p-0.5"
             />
           </div>
-          <span className="text-sm font-bold text-[var(--text)]">
-            SIMRS Patologi
-          </span>
+          <div className="leading-tight">
+            <span className="block text-sm font-bold text-[var(--text)]">
+              SIMRS Patologi
+            </span>
+            <span className="hidden sm:block text-[10px] font-medium text-[var(--text-muted)]">
+              Alur Klinis HL7 FHIR R4 · SATUSEHAT
+            </span>
+          </div>
         </div>
 
-        <nav className="hidden md:flex items-center gap-1" aria-label="Bab cerita">
+        <nav
+          className="hidden lg:flex items-center gap-1"
+          aria-label="Navigasi alur cerita 6 tahap"
+        >
           {STORY_CHAPTERS.map((chapter, idx) => (
             <button
               key={chapter.id}
               type="button"
-              onClick={() => jumpToElement(chapter.id)}
-              className={`px-3 py-1.5 rounded-[var(--radius-md)] text-xs font-medium cursor-pointer ${
-                activeChapter === idx
+              onClick={() => jumpToChapter(idx)}
+              className={`px-2.5 py-1.5 rounded-[var(--radius-md)] text-xs font-medium cursor-pointer transition-colors ${
+                activeChapterIndex === idx
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)]'
               }`}
             >
-              {chapter.label}
+              {chapter.stepNumber} · {chapter.shortLabel}
             </button>
           ))}
         </nav>
@@ -232,80 +428,218 @@ export function HospitalStoryLanding() {
         <button
           type="button"
           onClick={() => jumpToElement('masuk-workspace')}
-          className="h-10 px-3.5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-9 px-3.5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
         >
-          Lewati ke Masuk
+          Masuk Workspace
           <ArrowDown className="h-3.5 w-3.5" />
         </button>
       </header>
 
-      {/* BAGIAN 1–3: 3D DAYLIGHT CLINICAL STUDIO SCROLLYTELLING */}
-      <section ref={storyTrackRef} className="relative pt-14">
-        {/* Kanvas 3D Sticky */}
+      {/* BAGIAN 1–6: SCROLLYTELLING 3D STUDIO ARSITEKTURAL (PINNED STAGE, TANPA KOTAK MENUTUPI SCENERY) */}
+      <section
+        ref={storyTrackRef}
+        className="relative pt-14"
+        style={{ height: `${totalChapters * 135}vh` }}
+        aria-label="Alur cerita layanan SIMRS Patologi"
+      >
         <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-full overflow-hidden border-b border-[var(--line)]">
-          <HospitalStoryCanvas progress={scrollProgress} />
+          {/* Lapisan Visual 3D Full-Bleed */}
+          <HospitalStoryCanvas
+            scenes={STORY_CHAPTERS}
+            progress={scrollProgress}
+          />
 
-          {/* Indikator Kemajuan Halus di Bawah Layar */}
-          <div className="pointer-events-none absolute bottom-4 left-4 right-4 sm:left-8 sm:right-8 flex items-center justify-between gap-4">
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-md)] px-3 py-1.5 text-xs font-mono text-[var(--text-muted)]">
-              Bab {activeChapter + 1}/3 — {STORY_CHAPTERS[activeChapter].label}
-            </div>
-            <div className="hidden sm:flex items-center gap-2 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-md)] px-3 py-1.5 text-xs text-[var(--text-muted)]">
-              <span>Gulir ke bawah untuk zoom ke Lab Patologi</span>
-              <ArrowDown className="h-3.5 w-3.5 text-[var(--accent)]" />
-            </div>
-          </div>
-        </div>
+          {/* Teks Editorial Mengambang di Sisi Kiri (Tanpa Kotak Tebal, Muncul Bertahap) */}
+          <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-end md:justify-center px-5 sm:px-10 lg:px-14 pb-24 md:pb-20">
+            <div className="max-w-md lg:max-w-lg space-y-4">
+              {/* Tahap 1: Penanda Peran & Judul Utama */}
+              <div
+                style={{
+                  opacity: beat1Opacity,
+                  transform: `translate3d(0, ${beat1Y.toFixed(1)}px, 0)`,
+                }}
+                className="space-y-3 will-change-transform"
+              >
+                <div className="inline-flex items-center gap-2 rounded-full bg-slate-950/45 backdrop-blur-md border border-white/20 px-3 py-1 text-[11px] font-semibold tracking-wide text-teal-200">
+                  <ActiveIcon className="h-3.5 w-3.5 text-teal-300 shrink-0" />
+                  <span>
+                    Tahap {activeChapter.stepNumber}/{totalChapters} ·{' '}
+                    {activeChapter.roleBadge}
+                  </span>
+                </div>
 
-        {/* Kartu Narasi Mengalir di Sisi Kiri */}
-        <div className="relative z-10 -mt-[calc(100vh-3.5rem)] pointer-events-none">
-          {STORY_CHAPTERS.map((chapter, idx) => (
-            <div
-              key={chapter.id}
-              id={chapter.id}
-              className="min-h-[92vh] flex items-end sm:items-center px-4 sm:px-8 pb-16 sm:pb-0 max-w-6xl mx-auto"
-            >
-              <div className="pointer-events-auto card-elevated w-full max-w-md p-6 space-y-3 bg-[var(--surface)]">
-                <p className="font-mono text-xs font-semibold text-[var(--accent)]">
-                  Tahap {idx + 1} dari 3
-                </p>
-                <h1 className="text-xl sm:text-2xl font-bold text-[var(--text)] leading-snug">
-                  {chapter.title}
+                <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold text-white leading-[1.18] tracking-tight drop-shadow-[0_2px_12px_rgba(15,23,42,0.55)]">
+                  {activeChapter.headline}
                 </h1>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                  {chapter.body}
-                </p>
-                <p className="text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--line)]">
-                  {chapter.detail}
-                </p>
-                <div className="pt-1 flex items-center gap-2">
-                  {idx < STORY_CHAPTERS.length - 1 ? (
+
+                {introHintOpacity > 0.02 && (
+                  <p
+                    style={{ opacity: introHintOpacity }}
+                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-teal-200/95"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5 animate-bounce text-teal-300" />
+                    <span>
+                      Gulir perlahan untuk mengikuti perjalanan pasien dari Admin hingga hasil kembali ke Dokter
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              {/* Tahap 2: Narasi Alur Klinis */}
+              <p
+                style={{
+                  opacity: beat2Opacity,
+                  transform: `translate3d(0, ${beat2Y.toFixed(1)}px, 0)`,
+                }}
+                className="text-sm sm:text-[15px] text-slate-100/95 leading-relaxed font-normal drop-shadow-[0_1px_8px_rgba(15,23,42,0.65)] will-change-transform"
+              >
+                {activeChapter.narrative}
+              </p>
+
+              {/* Tahap 3: Jalur Estafet Antar-Peran (Ringkas & Transparan, Tidak Menutupi Scene) */}
+              <div
+                style={{
+                  opacity: beat3Opacity,
+                  transform: `translate3d(0, ${beat3Y.toFixed(1)}px, 0)`,
+                }}
+                className="space-y-3 pt-1 will-change-transform"
+              >
+                <div className="border-l-2 border-teal-400 pl-3.5 py-0.5 space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
+                    Estafet Alur Data
+                  </p>
+                  <p className="text-xs sm:text-sm font-medium text-white flex flex-wrap items-center gap-1.5">
+                    <span className="text-slate-200">
+                      {activeChapter.handoffFrom}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-teal-300 shrink-0" />
+                    <span className="font-semibold text-teal-200">
+                      {activeChapter.handoffPayload}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-teal-300 shrink-0" />
+                    <span className="text-white font-semibold">
+                      {activeChapter.handoffTo}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {activeChapter.highlights.map((item) => (
+                    <span
+                      key={item}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/40 backdrop-blur-sm border border-white/15 px-3 py-1 text-[11px] font-medium text-slate-100"
+                    >
+                      <Check className="h-3 w-3 text-teal-300 shrink-0" />
+                      {item}
+                    </span>
+                  ))}
+                </div>
+
+                {isLastChapter && (
+                  <div className="pointer-events-auto pt-2">
                     <button
                       type="button"
-                      onClick={() => jumpToElement(STORY_CHAPTERS[idx + 1].id)}
-                      className="h-10 px-3.5 rounded-[var(--radius-md)] border border-[var(--line-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer"
+                      onClick={() => jumpToElement('masuk-workspace')}
+                      className="h-10 px-5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shadow-lg cursor-pointer"
                     >
-                      Lanjut ke {STORY_CHAPTERS[idx + 1].label}
-                      <ArrowDown className="h-3.5 w-3.5" />
+                      Pilih Mode &amp; Masuk Workspace
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Bilah Estafet Interaktif di Tepi Bawah Layar (Ringkas, Kontrol Scroll / Klik Presentasi) */}
+          <div className="absolute inset-x-0 bottom-0 z-30 px-4 sm:px-8 pb-4 pt-2">
+            <div className="max-w-6xl mx-auto flex flex-col gap-2">
+              {/* Garis progres estafet 6 bab */}
+              <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className="h-full bg-teal-400 rounded-full"
+                  style={{ width: `${Math.max(4, scrollProgress * 100)}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                {/* Node Alur Klik Langsung (Desktop) */}
+                <div className="hidden md:flex items-center gap-1.5 flex-wrap">
+                  {STORY_CHAPTERS.map((chapter, idx) => {
+                    const isActive = idx === activeChapterIndex;
+                    const isPassed = idx < activeChapterIndex;
+                    return (
+                      <React.Fragment key={chapter.id}>
+                        <button
+                          type="button"
+                          onClick={() => jumpToChapter(idx)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-teal-500 text-slate-950 shadow-sm'
+                              : isPassed
+                                ? 'bg-slate-950/55 text-teal-200 border border-teal-400/35 hover:bg-slate-950/75'
+                                : 'bg-slate-950/40 text-slate-200/85 border border-white/15 hover:bg-slate-950/65'
+                          }`}
+                        >
+                          {chapter.stepNumber} {chapter.shortLabel}
+                        </button>
+                        {idx < totalChapters - 1 && (
+                          <ArrowRight className="h-3 w-3 text-white/45 shrink-0" />
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+
+                {/* Indikator Ringkas Mobile */}
+                <div className="flex md:hidden items-center gap-1.5 text-[11px] font-semibold text-white/95 bg-slate-950/50 backdrop-blur-sm border border-white/15 rounded-full px-3 py-1">
+                  <span>
+                    {activeChapter.stepNumber}/{totalChapters}
+                  </span>
+                  <span className="text-white/50">·</span>
+                  <span>{activeChapter.shortLabel}</span>
+                </div>
+
+                {/* Kontrol Navigasi & Petunjuk Gulir */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => jumpToChapter(activeChapterIndex - 1)}
+                    disabled={activeChapterIndex === 0}
+                    aria-label="Tahap sebelumnya"
+                    className="h-8 w-8 rounded-full bg-slate-950/55 hover:bg-slate-950/80 disabled:opacity-35 border border-white/20 text-white inline-flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                  </button>
+                  {activeChapterIndex < totalChapters - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => jumpToChapter(activeChapterIndex + 1)}
+                      className="h-8 px-3 rounded-full bg-slate-950/60 hover:bg-slate-950/85 border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>
+                        Lanjut: {STORY_CHAPTERS[activeChapterIndex + 1].shortLabel}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-teal-300" />
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => jumpToElement('masuk-workspace')}
-                      className="h-10 px-4 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3.5 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      Pilih Mode &amp; Masuk Workspace
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>Masuk Sistem</span>
+                      <ArrowDown className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
               </div>
             </div>
-          ))}
+          </div>
         </div>
       </section>
 
-      {/* BAGIAN 4: GERBANG PILIH MODE (SIMULASI VS PRAKTIK MULAI DARI 0) */}
+      {/* BAGIAN GERBANG PILIH MODE (SIMULASI VS PRAKTIK MULAI DARI 0) */}
       <section
         id="masuk-workspace"
         className="py-16 px-4 sm:px-8 max-w-5xl mx-auto space-y-8"
@@ -583,7 +917,7 @@ export function HospitalStoryLanding() {
                   placeholder="SIP-503/2026/001"
                   value={sipNumber}
                   onChange={(e) => setSipNumber(e.target.value)}
-                  className="w-full h-11 px-3 rounded-[var(--radius-md)] border border-[var(--line-strong)] bg-[var(--surface)] text-sm font-mono text-[var(--text)]"
+                  className="w-full h-11 px-3 rounded-[var(--radius-md)] border border-[var(--line-strong)] bg-[var(--surface)] text-sm text-[var(--text)]"
                 />
               </div>
             )}
