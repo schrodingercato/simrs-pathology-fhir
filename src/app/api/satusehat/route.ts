@@ -125,6 +125,25 @@ export async function POST(request: NextRequest) {
     }
 
     const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
+    const startedAt = Date.now();
+
+    /** Mencatat kegagalan sinkron live agar terlihat di monitoring IT RS. */
+    const auditFailure = (stage: string, httpStatus: number, detail: string) =>
+      recordAuditLog({
+        actorName,
+        actorRole,
+        action: 'SATUSEHAT_SYNC_FAILED',
+        resourceType: 'ServiceRequest',
+        resourceId: order.order_number ?? 'unknown',
+        metadata: {
+          order_number: order.order_number,
+          mode: 'live-sandbox',
+          stage,
+          http_status: httpStatus,
+          detail: detail.slice(0, 500),
+          duration_ms: Date.now() - startedAt,
+        },
+      });
 
     if (!isSatusehatLiveConfigured) {
       const simulatedId = `satusehat-sr-${crypto.randomUUID().slice(0, 8)}`;
@@ -137,6 +156,9 @@ export async function POST(request: NextRequest) {
         metadata: {
           order_number: order.order_number,
           loinc_code: order.loinc_code,
+          mode: 'simulator',
+          http_status: 201,
+          duration_ms: Date.now() - startedAt,
         },
       });
 
@@ -169,6 +191,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (!tokenRes.ok) {
+      await auditFailure('oauth2_token', tokenRes.status, 'Gagal memperoleh access token');
       return NextResponse.json(
         {
           ok: false,
@@ -301,6 +324,11 @@ export async function POST(request: NextRequest) {
     };
 
     if (!encRes.ok || !encData.id) {
+      await auditFailure(
+        'encounter',
+        encRes.status,
+        encData.issue?.[0]?.diagnostics ?? 'Encounter ditolak'
+      );
       return NextResponse.json(
         {
           ok: false,
@@ -469,6 +497,8 @@ export async function POST(request: NextRequest) {
         service_request_id: srData.id ?? null,
         observation_id: observationId,
         http_status: srRes.status,
+        mode: 'live-sandbox',
+        duration_ms: Date.now() - startedAt,
       },
     });
 
