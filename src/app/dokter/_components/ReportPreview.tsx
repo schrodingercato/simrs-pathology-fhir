@@ -22,9 +22,27 @@ import { SynopticTable } from './SynopticTable';
 const PRINT_CSS = `
 @media print {
   @page { size: A4; margin: 12mm; }
-  .dokter-report { box-shadow: none !important; border: none !important; padding: 0 !important; }
+  html, body { background: #ffffff !important; }
+  main { padding: 0 !important; max-width: none !important; }
+  /* Kertas A4 lebih sempit dari layar: laporan memakai lebar penuh halaman. */
+  .dokter-report-wrap { max-width: none !important; }
+  .dokter-report {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    /* Sisakan ruang kiri untuk garis aksen agar teks tidak tertutup / terpotong. */
+    padding: 0 0 0 18px !important;
+    overflow: visible !important;
+  }
   .dokter-report * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  main { padding: 0 !important; }
+  /* Aturan global "header { display: none }" ikut menyembunyikan kop surat. */
+  .dokter-report header { display: flex !important; }
+  /* Jangan memotong blok di tengah halaman. */
+  .dokter-report header,
+  .dokter-report tr,
+  .dokter-report footer,
+  .dokter-report .report-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+  .dokter-report h3 { break-after: avoid; page-break-after: avoid; }
 }
 `;
 
@@ -84,7 +102,7 @@ export function ReportPreview({
   const critical = isCriticalFlag(result.abnormal_flag);
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="dokter-report-wrap space-y-4 max-w-3xl">
       <style>{PRINT_CSS}</style>
 
       <div className="no-print flex flex-wrap items-end justify-between gap-3">
@@ -271,7 +289,7 @@ export function ReportPreview({
                 <p className="text-xs font-semibold text-[var(--color-ink-2)]">
                   Dokumentasi Mikroskopis (Preparat Patologi Anatomi)
                 </p>
-                <div className="relative h-52 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
+                <div className="report-avoid-break relative h-52 w-full rounded-lg overflow-hidden border border-[var(--color-rule)]">
                   <Image
                     src={
                       result.synoptic_data?.slide_image_data_url ||
