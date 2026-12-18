@@ -3,6 +3,7 @@ import { accessLevel, canAct, resolveRequestRole } from '@/lib/access-matrix';
 import { recordAuditLog } from '@/lib/audit';
 import { buildSatusehatServiceRequest } from '@/lib/clinical';
 import type { LabOrder, LabResult } from '@/types/simrs';
+import { prevalidateSatusehat } from './_lib/prevalidate';
 
 const SATUSEHAT_AUTH_URL =
   process.env.SATUSEHAT_AUTH_URL?.trim() ||
@@ -75,6 +76,31 @@ export async function POST(request: NextRequest) {
       );
     }
     const actorRole = role as string;
+
+    // Pra-validasi: hentikan sebelum memanggil API Kemenkes bila ada error.
+    const report = prevalidateSatusehat(order, labResult);
+    if (!report.ok) {
+      await recordAuditLog({
+        actorName,
+        actorRole,
+        action: 'SATUSEHAT_SYNC_REJECTED',
+        resourceType: 'ServiceRequest',
+        resourceId: order.order_number ?? 'unknown',
+        metadata: {
+          order_number: order.order_number,
+          errors: report.issues.filter((i) => i.severity === 'error').map((i) => i.message),
+        },
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Payload belum memenuhi profil SATUSEHAT. Perbaiki data berikut.',
+          prevalidation: report,
+        },
+        { status: 422 }
+      );
+    }
+
     const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
 
     if (!isSatusehatLiveConfigured) {
