@@ -18,7 +18,7 @@ import { SatusehatMonitor } from '@/components/integrasi/SatusehatMonitor';
 import { SatusehatPanel } from '@/components/integrasi/SatusehatPanel';
 import { PracticeDashboard } from '@/components/PracticeDashboard';
 import { useUserRole } from '@/components/RoleProvider';
-import { canView } from '@/lib/access-matrix';
+import { canAct, canView } from '@/lib/access-matrix';
 import { evaluateTatStatus } from '@/lib/clinical';
 import type { AuditLog, LabOrder, LabResult } from '@/types/simrs';
 
@@ -80,9 +80,10 @@ export function DashboardTabs({
   const [selectedOrder, setSelectedOrder] = useState<LabOrder | null>(null);
   const [modalTab, setModalTab] = useState<'clinical' | 'fhir'>('clinical');
 
-  // Matriks hak akses: tab FHIR/SATUSEHAT & Jejak Audit hanya untuk peran tertentu.
+  // Matriks hak akses: tab FHIR/SATUSEHAT, Jejak Audit, dan tombol Read-Back sesuai peran aktif.
   const showAuditTab = canView(currentRole, 'audit_trail');
   const showFhirTab = canView(currentRole, 'fhir_satusehat');
+  const canRecordReadBack = canAct(currentRole, 'ringkasan_readback');
   const activeView = activeTab === 'audit' && showAuditTab ? 'audit' : 'orders';
   const activeModalTab = modalTab === 'fhir' && showFhirTab ? 'fhir' : 'clinical';
 
@@ -124,10 +125,46 @@ export function DashboardTabs({
     );
   });
 
-  const primaryCta =
-    currentRole === 'Dokter Pengirim'
-      ? { href: '/dokter', label: 'Buat order pemeriksaan' }
-      : { href: '/lab', label: 'Buka antrean laboratorium' };
+  const roleHeader =
+    currentRole === 'Admin SIMRS'
+      ? {
+          title: 'Ringkasan Operasional Admin SIMRS',
+          subtitle:
+            'Pemantauan antrean lintas unit, keterlambatan SLA/TAT, serta kontrol akun dan hak akses pengguna.',
+          ctaHref: '/admin',
+          ctaLabel: 'Kelola Akun & Hak Akses',
+        }
+      : currentRole === 'Dokter Pengirim'
+        ? {
+            title: 'Ringkasan Klinis Dokter Pengirim',
+            subtitle:
+              'Pantau status order CPOE pasien Anda, nilai kritis yang perlu read-back, dan hasil final siap baca.',
+            ctaHref: '/dokter',
+            ctaLabel: 'Buat Order CPOE Patologi',
+          }
+        : currentRole === 'Analis Lab / ATLM'
+          ? {
+              title: 'Ringkasan Antrean Laboratorium (ATLM)',
+              subtitle:
+                'Pantau sampel menunggu penerimaan barcode, pemeriksaan berjalan, serta tenggat waktu TAT.',
+              ctaHref: '/lab',
+              ctaLabel: 'Buka Workbench Spesimen & Hasil',
+            }
+          : currentRole === 'Dokter Spesialis Patologi'
+            ? {
+                title: 'Ringkasan Verifikasi Dokter Patologi',
+                subtitle:
+                  'Pantau laporan menunggu sign-off Sp.PK/Sp.PA, nilai kritis KARS/JCI, dan performa TAT.',
+                ctaHref: '/lab',
+                ctaLabel: 'Buka Antrean Sign-Off Patolog',
+              }
+            : {
+                title: 'Ringkasan Interoperabilitas & Audit IT RS',
+                subtitle:
+                  'Pantau status koneksi SATUSEHAT Kemenkes RI, pengiriman HL7 FHIR R4, serta jejak audit keamanan.',
+                ctaHref: '/admin',
+                ctaLabel: 'Lihat Daftar Akun & RBAC',
+              };
 
   const selectedResult = selectedOrder
     ? resultByOrderId.get(selectedOrder.id)
@@ -183,18 +220,18 @@ export function DashboardTabs({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-ink)]">
-            Ringkasan Patologi
+            {roleHeader.title}
           </h1>
           <p className="text-sm text-[var(--color-muted)] mt-1">
-            Antrean pemeriksaan aktif, pemantauan SLA (TAT), dan tindak lanjut nilai kritis.
+            {roleHeader.subtitle}
           </p>
         </div>
 
         <Link
-          href={primaryCta.href}
+          href={roleHeader.ctaHref}
           className="h-10 px-4 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-[var(--color-accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
         >
-          {primaryCta.label}
+          {roleHeader.ctaLabel}
           <ChevronRight className="h-4 w-4" />
         </Link>
       </div>
@@ -276,7 +313,7 @@ export function DashboardTabs({
                       {res.result_value}
                     </span>
 
-                    {linked && !readBack && (
+                    {linked && !readBack && canRecordReadBack && (
                       <button
                         type="button"
                         onClick={() => {

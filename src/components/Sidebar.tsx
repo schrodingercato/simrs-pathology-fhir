@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   FlaskConical,
   LayoutDashboard,
@@ -114,6 +114,7 @@ function getNavigationForRole(role: UserRole): {
 
 export function Sidebar({ children, supabaseReady }: SidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const {
     hydrated,
     isAuthenticated,
@@ -124,6 +125,30 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
     logout,
   } = useUserRole();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const handleRoleSwitch = (nextRole: UserRole) => {
+    setCurrentRole(nextRole);
+    // Arahkan otomatis ke halaman utama peran baru bila halaman saat ini tidak termasuk wewenangnya
+    const canStayOnCurrent =
+      pathname === '/' ||
+      (pathname.startsWith('/admin') && canView(nextRole, 'manajemen_akun')) ||
+      (pathname.startsWith('/dokter') && canView(nextRole, 'portal_dokter')) ||
+      (pathname.startsWith('/lab') &&
+        (canView(nextRole, 'lab_spesimen') ||
+          canView(nextRole, 'lab_input_hasil') ||
+          canView(nextRole, 'lab_sign_off')));
+
+    if (!canStayOnCurrent) {
+      if (nextRole === 'Dokter Pengirim') router.push('/dokter');
+      else if (
+        nextRole === 'Analis Lab / ATLM' ||
+        nextRole === 'Dokter Spesialis Patologi'
+      )
+        router.push('/lab');
+      else if (nextRole === 'Admin SIMRS') router.push('/admin');
+      else router.push('/');
+    }
+  };
 
   if (!hydrated) {
     return (
@@ -265,7 +290,7 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
             <select
               id="sidebar-role-select"
               value={currentRole}
-              onChange={(e) => setCurrentRole(e.target.value as UserRole)}
+              onChange={(e) => handleRoleSwitch(e.target.value as UserRole)}
               className="w-full h-8 px-2 rounded-[var(--radius-control)] border border-[var(--color-rule)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink-2)] cursor-pointer"
             >
               {ROLES.map((role) => (

@@ -1,16 +1,20 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   ClipboardPlus,
   Database,
+  Eye,
   FileText,
   History,
   Loader2,
+  Lock,
   RefreshCw,
   Save,
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
+import { canAct, canView } from '@/lib/access-matrix';
 import { cn, formatDateTime } from '@/lib/utils';
 import { BatchOrderSuccess } from './_components/BatchOrderSuccess';
 import { CriticalAlertBanner } from './_components/CriticalAlertBanner';
@@ -80,6 +84,8 @@ const INITIAL_DRAFT: OrderDraft = {
  */
 export default function DokterPortalPage() {
   const { identity, currentRole } = useUserRole();
+  const canViewPortal = canView(currentRole, 'portal_dokter');
+  const canCreateOrder = canAct(currentRole, 'portal_dokter');
   const {
     patients,
     catalog,
@@ -224,8 +230,45 @@ export default function DokterPortalPage() {
     setActiveTab('print');
   };
 
+  // Guard RBAC ketat: Analis Lab / ATLM & IT RS tidak boleh membuka Portal Dokter / membuat order CPOE
+  if (!canViewPortal) {
+    const fallbackRoute =
+      currentRole === 'Analis Lab / ATLM'
+        ? { href: '/lab', label: 'Buka Workbench Lab (ATLM)' }
+        : { href: '/', label: 'Kembali ke Ringkasan & SATUSEHAT' };
+
+    return (
+      <div className="card-elevated p-8 max-w-xl mx-auto text-center space-y-4">
+        <div className="h-12 w-12 rounded-full bg-[var(--danger-soft)] border border-[var(--danger-line)] text-[var(--danger)] flex items-center justify-center mx-auto">
+          <Lock className="h-5 w-5" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-bold text-[var(--text)]">
+            Portal Dokter Tidak Tersedia untuk Peran Ini
+          </h1>
+          <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+            Anda sedang masuk sebagai <strong>{currentRole}</strong>. Pembuatan
+            order pemeriksaan CPOE merupakan kewenangan{' '}
+            <strong>Dokter Pengirim</strong>.
+          </p>
+        </div>
+        <Link
+          href={fallbackRoute.href}
+          className="inline-flex h-10 px-4 items-center rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold"
+        >
+          {fallbackRoute.label}
+        </Link>
+      </div>
+    );
+  }
+
+  const effectiveTab: DokterTab =
+    !canCreateOrder && activeTab === 'order' ? 'history' : activeTab;
+
   const tabs: Array<{ key: DokterTab; label: string; icon: typeof History; count?: number }> = [
-    { key: 'order', label: 'Order Baru', icon: ClipboardPlus },
+    ...(canCreateOrder
+      ? [{ key: 'order' as DokterTab, label: 'Order Baru', icon: ClipboardPlus }]
+      : []),
     { key: 'history', label: 'Riwayat Hasil', icon: History, count: orders.length },
     {
       key: 'print',
@@ -237,6 +280,17 @@ export default function DokterPortalPage() {
 
   return (
     <div className="space-y-6">
+      {!canCreateOrder && (
+        <div className="no-print flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-2)] px-4 py-2.5 text-xs font-medium text-[var(--text-secondary)]">
+          <Eye className="h-4 w-4 text-[var(--accent)] shrink-0" />
+          <span>
+            Mode Pantau (Lihat Saja) untuk peran <strong>{currentRole}</strong>.
+            Tab <strong>Order Baru (CPOE)</strong> hanya aktif untuk{' '}
+            <strong>Dokter Pengirim</strong>.
+          </span>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 no-print">
         <div>
@@ -282,11 +336,11 @@ export default function DokterPortalPage() {
               key={key}
               type="button"
               role="tab"
-              aria-selected={activeTab === key}
+              aria-selected={effectiveTab === key}
               onClick={() => setActiveTab(key)}
               className={cn(
                 'px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5',
-                activeTab === key
+                effectiveTab === key
                   ? 'bg-[var(--color-accent)] text-white'
                   : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
               )}
@@ -297,7 +351,7 @@ export default function DokterPortalPage() {
                 <span
                   className={cn(
                     'px-1.5 rounded-full text-[10px] tabular-nums',
-                    activeTab === key ? 'bg-white/20' : 'bg-[var(--color-paper-2)]'
+                    effectiveTab === key ? 'bg-white/20' : 'bg-[var(--color-paper-2)]'
                   )}
                 >
                   {count}
@@ -331,7 +385,7 @@ export default function DokterPortalPage() {
         </div>
       ) : (
         <>
-          {activeTab === 'order' && (
+          {effectiveTab === 'order' && canCreateOrder && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-4">
                 {batch && (
@@ -393,7 +447,7 @@ export default function DokterPortalPage() {
             </div>
           )}
 
-          {activeTab === 'history' && (
+          {effectiveTab === 'history' && (
             <div className="space-y-4">
               <TatWatchlist orders={orders} onOpen={openOrder} />
               <ResultHistory
@@ -407,7 +461,7 @@ export default function DokterPortalPage() {
             </div>
           )}
 
-          {activeTab === 'print' && (
+          {effectiveTab === 'print' && (
             <ReportPreview
               orders={orders}
               selectedId={printId}
