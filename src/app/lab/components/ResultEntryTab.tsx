@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useUserRole } from '@/components/RoleProvider';
+import { ROLE_HEADER } from '@/lib/access-matrix';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { clearAnalyticOrder, getPendingAnalyticOrder, workbenchDemoSpecimens } from './SpecimenTab';
 import { isEligibleSpecimen, isSignedOrder } from '@/app/api/lis/eligibility-client';
@@ -256,8 +257,13 @@ export function ResultEntryTab({
       if (error && error.status !== 401 && error.name !== 'AuthSessionMissingError') {
         throw new LisRequestError(error.status ?? 503, 'Sesi Supabase Auth gagal diperiksa.');
       }
-      if (!data.session?.access_token) throw new LisRequestError(401, 'Sesi Supabase Auth diperlukan.');
-      headers.set('Authorization', 'Bearer ' + data.session.access_token);
+      if (data.session?.access_token) {
+        headers.set('Authorization', 'Bearer ' + data.session.access_token);
+      } else {
+        // Login simulasi tanpa Supabase Auth: LIS memakai peran aktif.
+        headers.set(ROLE_HEADER, encodeURIComponent(currentRole));
+        headers.set('x-simrs-actor', encodeURIComponent(identity.actorName));
+      }
     }
     return headers;
   }
