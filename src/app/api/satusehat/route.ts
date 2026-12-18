@@ -3,6 +3,7 @@ import { accessLevel, canAct, resolveRequestRole } from '@/lib/access-matrix';
 import { recordAuditLog } from '@/lib/audit';
 import { buildSatusehatServiceRequest } from '@/lib/clinical';
 import type { LabOrder, LabResult } from '@/types/simrs';
+import { querySyncHistory } from './_lib/history';
 import { prevalidateSatusehat } from './_lib/prevalidate';
 
 const SATUSEHAT_AUTH_URL =
@@ -40,6 +41,8 @@ interface SyncPayload {
   result?: LabResult;
   actorName?: string;
   actorRole?: string;
+  /** Kirim ulang walau order sudah pernah tersinkron (koreksi data). */
+  force?: boolean;
 }
 
 export async function POST(request: NextRequest) {
@@ -99,6 +102,26 @@ export async function POST(request: NextRequest) {
         },
         { status: 422 }
       );
+    }
+
+    // Cegah kirim ganda: order yang sudah sukses tersinkron tidak dikirim
+    // ulang kecuali diminta eksplisit (`force: true`), agar tidak muncul
+    // Encounter/ServiceRequest duplikat di SATUSEHAT.
+    if (!body.force && order.order_number) {
+      const previous = (await querySyncHistory(order.order_number, 10)).find(
+        (entry) => entry.outcome === 'success'
+      );
+      if (previous) {
+        return NextResponse.json(
+          {
+            ok: false,
+            duplicate: true,
+            error: `Order ${order.order_number} sudah terkirim ke SATUSEHAT pada ${previous.at}. Kirim ulang hanya bila ada koreksi data.`,
+            lastSync: previous,
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
