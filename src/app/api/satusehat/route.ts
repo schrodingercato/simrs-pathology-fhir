@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { accessLevel, canAct, resolveRequestRole } from '@/lib/access-matrix';
 import { recordAuditLog } from '@/lib/audit';
 import { buildSatusehatServiceRequest } from '@/lib/clinical';
 import type { LabOrder, LabResult } from '@/types/simrs';
@@ -22,12 +23,14 @@ const SANDBOX_PRACTITIONER_REF = 'Practitioner/10009880728';
 const isSatusehatLiveConfigured =
   SATUSEHAT_CLIENT_ID.length > 5 && SATUSEHAT_CLIENT_SECRET.length > 5;
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const role = resolveRequestRole(request.headers);
   return NextResponse.json({
     configured: isSatusehatLiveConfigured,
     mode: isSatusehatLiveConfigured ? 'live-sandbox' : 'simulator',
     endpoint: SATUSEHAT_BASE_URL,
     organization_id: SATUSEHAT_ORG_ID,
+    access: accessLevel(role, 'fhir_satusehat'),
   });
 }
 
@@ -50,9 +53,29 @@ export async function POST(request: NextRequest) {
 
     const order = body.order;
     const labResult = body.result;
-    const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
     const actorName = body.actorName ?? 'Sistem SIMRS Patologi';
-    const actorRole = body.actorRole ?? 'Interoperability Bridge';
+    const role = resolveRequestRole(request.headers, body.actorRole);
+
+    // Matriks akses: hanya IT RS / Interoperabilitas yang boleh mengirim.
+    if (!canAct(role, 'fhir_satusehat')) {
+      await recordAuditLog({
+        actorName,
+        actorRole: role ?? 'Tidak diketahui',
+        action: 'SATUSEHAT_SYNC_DENIED',
+        resourceType: 'ServiceRequest',
+        resourceId: order.order_number ?? 'unknown',
+        metadata: { order_number: order.order_number, reason: 'role_not_allowed' },
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Peran ${role ?? '(tidak diketahui)'} tidak berhak mengirim data ke SATUSEHAT. Hubungi Unit IT RS.`,
+        },
+        { status: 403 }
+      );
+    }
+    const actorRole = role as string;
+    const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
 
     if (!isSatusehatLiveConfigured) {
       const simulatedId = `satusehat-sr-${crypto.randomUUID().slice(0, 8)}`;
