@@ -6,12 +6,24 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 interface HospitalStoryCanvasProps {
-  /** Kemajuan scroll keseluruhan di seluruh trek 6 bab (0..1) */
-  progress: number;
+  /** Ref kemajuan scroll (0..1) yang dibaca langsung di loop WebGL tanpa memicu re-render React */
+  progressRef: React.MutableRefObject<number>;
+}
+
+interface StationCameraPose {
+  widePos: THREE.Vector3;
+  wideLook: THREE.Vector3;
+  closePos: THREE.Vector3;
+  closeLook: THREE.Vector3;
 }
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
+}
+
+function smoothstep(x: number): number {
+  const t = clamp(x, 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 /** Membuat tekstur layar UI klinis resolusi tajam pada kanvas 2D */
@@ -24,12 +36,10 @@ function createScreenTexture(
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
-    // Latar belakang layar bersih
     const isDark = variant === 'analyzer' || variant === 'fhir';
     ctx.fillStyle = isDark ? '#0B1622' : '#F8FAFC';
     ctx.fillRect(0, 0, 512, 320);
 
-    // Bilah atas konsisten beraksen teal medis
     ctx.fillStyle = '#0F6E67';
     ctx.fillRect(0, 0, 512, 46);
     ctx.fillStyle = '#FFFFFF';
@@ -46,7 +56,6 @@ function createScreenTexture(
     ctx.fillText(titles[variant], 20, 29);
 
     if (variant === 'admin') {
-      // Kartu identitas pasien & nomor RM
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(22, 66, 468, 96);
       ctx.strokeStyle = '#CBD5E1';
@@ -60,7 +69,6 @@ function createScreenTexture(
       ctx.font = '600 18px sans-serif';
       ctx.fillText('Budi Santoso · Laki-laki · 54 th', 42, 134);
 
-      // Bar status koneksi unit
       const units = ['Poli Jantung', 'Lab Patologi', 'SATUSEHAT'];
       units.forEach((label, idx) => {
         const x = 22 + idx * 160;
@@ -77,7 +85,6 @@ function createScreenTexture(
       ctx.font = '500 14px sans-serif';
       ctx.fillText('Status: Rekam Medis Tunggal Aktif', 22, 282);
     } else if (variant === 'cpoe') {
-      // Baris katalog LOINC terpilih
       const rows = [
         ['10839-9', 'Troponin I (STAT)', '#B91C1C', '#FEF2F2'],
         ['718-7', 'Hemoglobin (PK)', '#0F6E67', '#EBF7F6'],
@@ -104,7 +111,6 @@ function createScreenTexture(
       ctx.font = 'bold 15px sans-serif';
       ctx.fillText('KIRIM ORDER KE LAB ->', 42, 290);
     } else if (variant === 'analyzer') {
-      // Grid dan gelombang analyzer klinis
       ctx.strokeStyle = '#1E293B';
       ctx.lineWidth = 1;
       for (let x = 24; x < 490; x += 38) {
@@ -120,7 +126,6 @@ function createScreenTexture(
         ctx.stroke();
       }
 
-      // Kurva spektrum teal cerah
       ctx.strokeStyle = '#2DD4BF';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -149,13 +154,11 @@ function createScreenTexture(
       ctx.font = 'bold 15px sans-serif';
       ctx.fillText('FLAG: NILAI KRITIS TERDETEKSI -> ESKALASI PATOLOG', 24, 294);
     } else if (variant === 'patolog') {
-      // Pratinjau histopatologi H&E + sinoptik CAP
       ctx.fillStyle = '#FCE7F3';
       ctx.fillRect(22, 66, 210, 182);
       ctx.strokeStyle = '#CBD5E1';
       ctx.strokeRect(22, 66, 210, 182);
 
-      // Pola sel jaringan H&E bergaya artistik rapi
       const cells = [
         [68, 114, 24, '#EC4899'],
         [124, 102, 28, '#A855F7'],
@@ -177,7 +180,6 @@ function createScreenTexture(
       });
       ctx.globalAlpha = 1;
 
-      // Panel verifikasi & read-back kanan
       ctx.fillStyle = '#0F172A';
       ctx.font = 'bold 16px sans-serif';
       ctx.fillText('Sinoptik CAP & Validasi', 252, 92);
@@ -197,7 +199,6 @@ function createScreenTexture(
       ctx.font = '500 13px sans-serif';
       ctx.fillText('dr. Hendra Wijaya, Sp.PK / Sp.PA', 22, 286);
     } else if (variant === 'fhir') {
-      // Status bundle HL7 FHIR R4 -> SATUSEHAT
       const resources = [
         ['Encounter', '201 CREATED', '#2DD4BF'],
         ['ServiceRequest', '201 CREATED', '#2DD4BF'],
@@ -221,7 +222,6 @@ function createScreenTexture(
       ctx.font = '500 13px sans-serif';
       ctx.fillText('api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1', 22, 304);
     } else {
-      // Laporan final kembali ke dokter pengirim
       ctx.fillStyle = '#EBF7F6';
       ctx.beginPath();
       ctx.arc(82, 134, 42, 0, Math.PI * 2);
@@ -241,7 +241,6 @@ function createScreenTexture(
       ctx.font = '500 15px sans-serif';
       ctx.fillText('Grafik tren & PDF berkop RS siap cetak', 146, 152);
 
-      // Grafik tren batang bersih
       const bars = [48, 72, 62, 90, 56, 44];
       bars.forEach((h, i) => {
         const x = 44 + i * 74;
@@ -257,7 +256,7 @@ function createScreenTexture(
   return tex;
 }
 
-/** Karakter figur klinis minimalis bergaya maket arsitektural (halus, bukan kotak kaku) */
+/** Karakter figur klinis minimalis bergaya maket arsitektural (ringan & halus) */
 function buildStylizedClinician(options: {
   coatColor: number;
   accentColor: number;
@@ -293,9 +292,8 @@ function buildStylizedClinician(options: {
 
   const yOffset = options.seated ? -0.26 : 0;
 
-  // Kaki / celana rapi
   if (!options.seated) {
-    const legGeo = new THREE.CapsuleGeometry(0.085, 0.56, 8, 16);
+    const legGeo = new THREE.CapsuleGeometry(0.085, 0.56, 6, 12);
     const leftLeg = new THREE.Mesh(legGeo, accentMat);
     leftLeg.position.set(-0.11, 0.38, 0);
     leftLeg.castShadow = true;
@@ -304,7 +302,7 @@ function buildStylizedClinician(options: {
     rightLeg.castShadow = true;
     group.add(leftLeg, rightLeg);
   } else {
-    const thighGeo = new THREE.CapsuleGeometry(0.085, 0.36, 8, 16);
+    const thighGeo = new THREE.CapsuleGeometry(0.085, 0.36, 6, 12);
     [-0.11, 0.11].forEach((x) => {
       const thigh = new THREE.Mesh(thighGeo, accentMat);
       thigh.rotation.x = Math.PI / 2;
@@ -314,9 +312,8 @@ function buildStylizedClinician(options: {
     });
   }
 
-  // Jas putih / blazer klinis (siluet kapsul halus + kerah)
   const torso = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.21, 0.46, 12, 24),
+    new THREE.CapsuleGeometry(0.21, 0.46, 8, 16),
     coatMat
   );
   torso.scale.set(1.06, 1, 0.72);
@@ -324,7 +321,6 @@ function buildStylizedClinician(options: {
   torso.castShadow = true;
   group.add(torso);
 
-  // Tanda pengenal ID rumah sakit kecil di dada
   const badge = new THREE.Mesh(
     new RoundedBoxGeometry(0.08, 0.11, 0.015, 2, 0.008),
     new THREE.MeshStandardMaterial({ color: 0x0f6e67, roughness: 0.3 })
@@ -332,30 +328,27 @@ function buildStylizedClinician(options: {
   badge.position.set(0.1, 1.15 + yOffset, 0.155);
   group.add(badge);
 
-  // Leher & Kepala halus
   const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.07, 0.12, 16),
+    new THREE.CylinderGeometry(0.06, 0.07, 0.12, 12),
     skinMat
   );
   neck.position.set(0, 1.44 + yOffset, 0);
   group.add(neck);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.165, 28, 24), skinMat);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.165, 20, 16), skinMat);
   head.position.set(0, 1.61 + yOffset, 0.01);
   head.castShadow = true;
   group.add(head);
 
-  // Rambut rapi menyatu dengan kepala
   const hair = new THREE.Mesh(
-    new THREE.SphereGeometry(0.172, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(0.172, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
     hairMat
   );
   hair.position.set(0, 1.63 + yOffset, -0.015);
   hair.rotation.x = -0.18;
   group.add(hair);
 
-  // Lengan mengarah lembut ke meja kerja di depan
-  const armGeo = new THREE.CapsuleGeometry(0.062, 0.38, 8, 16);
+  const armGeo = new THREE.CapsuleGeometry(0.062, 0.38, 6, 12);
   const leftArm = new THREE.Mesh(armGeo, coatMat);
   leftArm.position.set(-0.25, 1.04 + yOffset, 0.16);
   leftArm.rotation.set(-0.92, 0, 0.18);
@@ -367,8 +360,7 @@ function buildStylizedClinician(options: {
   rightArm.castShadow = true;
   group.add(leftArm, rightArm);
 
-  // Tangan / sarung tangan nitril
-  const handGeo = new THREE.SphereGeometry(0.056, 16, 14);
+  const handGeo = new THREE.SphereGeometry(0.056, 12, 10);
   const leftHand = new THREE.Mesh(handGeo, handMat);
   leftHand.position.set(-0.18, 0.92 + yOffset, 0.36);
   const rightHand = new THREE.Mesh(handGeo, handMat);
@@ -377,7 +369,7 @@ function buildStylizedClinician(options: {
 
   if (options.holdingScanner) {
     const scanner = new THREE.Mesh(
-      new RoundedBoxGeometry(0.06, 0.11, 0.14, 3, 0.015),
+      new RoundedBoxGeometry(0.06, 0.11, 0.14, 2, 0.015),
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35 })
     );
     scanner.position.set(0.19, 0.93 + yOffset, 0.45);
@@ -388,7 +380,6 @@ function buildStylizedClinician(options: {
   return group;
 }
 
-/** Membangun meja klinis arsitektural rapi dengan kaki aluminium */
 function buildClinicalDesk(
   width: number,
   depth: number,
@@ -407,7 +398,7 @@ function buildClinicalDesk(
   });
 
   const tabletop = new THREE.Mesh(
-    new RoundedBoxGeometry(width, 0.08, depth, 4, 0.02),
+    new RoundedBoxGeometry(width, 0.08, depth, 3, 0.02),
     topMat
   );
   tabletop.position.y = 0.78;
@@ -415,7 +406,7 @@ function buildClinicalDesk(
   tabletop.receiveShadow = true;
   desk.add(tabletop);
 
-  const legGeo = new THREE.CylinderGeometry(0.032, 0.028, 0.76, 16);
+  const legGeo = new THREE.CylinderGeometry(0.032, 0.028, 0.76, 12);
   const lx = width / 2 - 0.14;
   const lz = depth / 2 - 0.12;
   [
@@ -433,7 +424,6 @@ function buildClinicalDesk(
   return desk;
 }
 
-/** Monitor medis aluminium dengan layar kanvas bercahaya lembut */
 function buildMedicalMonitor(
   texture: THREE.CanvasTexture,
   width = 1.12,
@@ -447,7 +437,7 @@ function buildMedicalMonitor(
   });
 
   const base = new THREE.Mesh(
-    new RoundedBoxGeometry(0.36, 0.025, 0.24, 3, 0.01),
+    new RoundedBoxGeometry(0.36, 0.025, 0.24, 2, 0.01),
     aluMat
   );
   base.position.y = 0.012;
@@ -459,7 +449,7 @@ function buildMedicalMonitor(
   stem.rotation.x = -0.08;
 
   const bezel = new THREE.Mesh(
-    new RoundedBoxGeometry(width + 0.05, height + 0.05, 0.045, 4, 0.016),
+    new RoundedBoxGeometry(width + 0.05, height + 0.05, 0.045, 3, 0.016),
     new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       roughness: 0.3,
@@ -485,11 +475,10 @@ function buildMedicalMonitor(
   return group;
 }
 
-/** Pohon hias arsitektural lembut (tidak kaku) */
 function buildArchitecturalTree(scale = 1): THREE.Group {
   const tree = new THREE.Group();
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.08, 0.13, 1.3, 12),
+    new THREE.CylinderGeometry(0.08, 0.13, 1.3, 10),
     new THREE.MeshStandardMaterial({ color: 0x8d6e53, roughness: 0.85 })
   );
   trunk.position.y = 0.65;
@@ -507,7 +496,7 @@ function buildArchitecturalTree(scale = 1): THREE.Group {
     [0.12, 1.88, -0.1, 0.38],
   ];
   clusters.forEach(([x, y, z, r]) => {
-    const sphere = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), leafMat);
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 12), leafMat);
     sphere.position.set(x, y, z);
     sphere.castShadow = true;
     tree.add(sphere);
@@ -517,15 +506,16 @@ function buildArchitecturalTree(scale = 1): THREE.Group {
   return tree;
 }
 
-/** Alas ruang diorama arsitektural (plinth putih berbingkai teal tipis) */
+/** Alas ruang diorama arsitektural — kaca reflektif cepat TANPA transmission pass */
 function buildStationPlinth(
   radiusX: number,
   radiusZ: number,
+  glassWallMat: THREE.Material,
   wallBack = true
 ): THREE.Group {
   const g = new THREE.Group();
   const plinth = new THREE.Mesh(
-    new RoundedBoxGeometry(radiusX * 2, 0.18, radiusZ * 2, 4, 0.06),
+    new RoundedBoxGeometry(radiusX * 2, 0.18, radiusZ * 2, 3, 0.06),
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.35,
@@ -536,9 +526,8 @@ function buildStationPlinth(
   plinth.receiveShadow = true;
   g.add(plinth);
 
-  // Garis aksen teal tipis di sekeliling plinth
   const trim = new THREE.Mesh(
-    new RoundedBoxGeometry(radiusX * 2 + 0.06, 0.04, radiusZ * 2 + 0.06, 3, 0.02),
+    new RoundedBoxGeometry(radiusX * 2 + 0.06, 0.04, radiusZ * 2 + 0.06, 2, 0.02),
     new THREE.MeshStandardMaterial({
       color: 0x0f6e67,
       roughness: 0.35,
@@ -549,23 +538,13 @@ function buildStationPlinth(
   g.add(trim);
 
   if (wallBack) {
-    // Dinding kaca lengkung/frosted ringan di sisi belakang ruangan
     const glassWall = new THREE.Mesh(
-      new RoundedBoxGeometry(radiusX * 1.9, 2.7, 0.08, 3, 0.02),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xdff2f0,
-        roughness: 0.14,
-        metalness: 0.05,
-        transmission: 0.55,
-        transparent: true,
-        opacity: 0.72,
-        thickness: 0.3,
-      })
+      new RoundedBoxGeometry(radiusX * 1.9, 2.7, 0.07, 2, 0.02),
+      glassWallMat
     );
     glassWall.position.set(0, 1.35, -radiusZ + 0.15);
     g.add(glassWall);
 
-    // Bingkai dinding bagian atas
     const topBar = new THREE.Mesh(
       new RoundedBoxGeometry(radiusX * 1.94, 0.08, 0.12, 2, 0.02),
       new THREE.MeshStandardMaterial({
@@ -581,15 +560,9 @@ function buildStationPlinth(
   return g;
 }
 
-export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
+export function HospitalStoryCanvas({ progressRef }: HospitalStoryCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const progressRef = useRef(progress);
-  const pointerRef = useRef({ x: 0, y: 0 });
   const [webglFailed, setWebglFailed] = useState(false);
-
-  useEffect(() => {
-    progressRef.current = progress;
-  }, [progress]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -611,10 +584,13 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Batasi pixelRatio <= 1.5 agar tajam di layar HiDPI namun sangat ringan di GPU laptop
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Bayangan dibake 1 kali (seluruh objek pencetak bayangan bersifat statis) -> hemat 100% beban shadow per frame!
+    renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
     container.innerHTML = '';
@@ -624,38 +600,37 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     scene.background = new THREE.Color(0xeaf1f5);
     scene.fog = new THREE.Fog(0xeaf1f5, 24, 58);
 
-    // Studio PBR Image-Based Lighting (RoomEnvironment) agar logam, kaca, dan porselen tampak realistis
+    // Studio PBR IBL (RoomEnvironment) untuk pantulan kaca & logam halus
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.72;
+    scene.environmentIntensity = 0.78;
 
     const camera = new THREE.PerspectiveCamera(
       36,
       Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1),
       0.1,
-      120
+      110
     );
 
-    // Pencahayaan Studio Daylight Arsitektural
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xc9d7e3, 0.9);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xc9d7e3, 0.92);
     hemiLight.position.set(0, 24, 0);
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfff9f0, 2.2);
     sunLight.position.set(16, 26, 18);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.mapSize.set(1024, 1024);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 75;
+    sunLight.shadow.camera.far = 72;
     sunLight.shadow.camera.left = -28;
     sunLight.shadow.camera.right = 28;
     sunLight.shadow.camera.top = 26;
     sunLight.shadow.camera.bottom = -26;
-    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.bias = -0.0006;
     scene.add(sunLight);
 
-    const fillLight = new THREE.DirectionalLight(0xd9f2ef, 0.7);
+    const fillLight = new THREE.DirectionalLight(0xd9f2ef, 0.72);
     fillLight.position.set(-18, 12, -16);
     scene.add(fillLight);
 
@@ -677,7 +652,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     grid.position.y = -0.175;
     scene.add(grid);
 
-    // Tekstur layar untuk 6 stasiun
     const textures = {
       admin: createScreenTexture('admin'),
       cpoe: createScreenTexture('cpoe'),
@@ -707,15 +681,26 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       roughness: 0.22,
       metalness: 0.82,
     });
+    // Kaca arsitektural PBR cepat (tanpa transmission pass -> 60fps mulus di GPU laptop!)
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0xbfe9e4,
-      roughness: 0.1,
-      metalness: 0.05,
-      transmission: 0.72,
+      roughness: 0.08,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.95,
       transparent: true,
-      opacity: 0.78,
-      ior: 1.48,
-      thickness: 0.4,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    const glassWallMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd9f1ee,
+      roughness: 0.14,
+      metalness: 0.08,
+      clearcoat: 0.9,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
     });
 
     // =========================================================================
@@ -723,11 +708,10 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     // =========================================================================
     const st1 = new THREE.Group();
     st1.position.set(0, 0, 0);
-    st1.add(buildStationPlinth(5.2, 4.2, false));
+    st1.add(buildStationPlinth(5.2, 4.2, glassWallMat, false));
 
-    // Sayap kiri & kanan gedung RS putih modern
     const leftWing = new THREE.Mesh(
-      new RoundedBoxGeometry(3.1, 3.3, 3.2, 4, 0.08),
+      new RoundedBoxGeometry(3.1, 3.3, 3.2, 3, 0.08),
       whiteConcreteMat
     );
     leftWing.position.set(-2.3, 1.65, -0.4);
@@ -736,7 +720,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     st1.add(leftWing);
 
     const rightWing = new THREE.Mesh(
-      new RoundedBoxGeometry(3.1, 2.7, 3.0, 4, 0.08),
+      new RoundedBoxGeometry(3.1, 2.7, 3.0, 3, 0.08),
       whiteConcreteMat
     );
     rightWing.position.set(2.3, 1.35, -0.5);
@@ -744,7 +728,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     rightWing.receiveShadow = true;
     st1.add(rightWing);
 
-    // Kisi-kisi kayu ek vertikal di fasad sayap
     for (let i = 0; i < 9; i++) {
       const finL = new THREE.Mesh(
         new THREE.BoxGeometry(0.07, 1.15, 0.12),
@@ -762,25 +745,23 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       st1.add(finR);
     }
 
-    // Atrium kaca pusat setinggi 3 lantai berbingkai teal
     const atriumGlass = new THREE.Mesh(
-      new RoundedBoxGeometry(2.3, 3.65, 2.7, 3, 0.06),
+      new RoundedBoxGeometry(2.3, 3.65, 2.7, 2, 0.06),
       glassMat
     );
     atriumGlass.position.set(0, 1.82, 0.05);
     st1.add(atriumGlass);
 
     const atriumRoof = new THREE.Mesh(
-      new RoundedBoxGeometry(2.55, 0.14, 2.95, 3, 0.04),
+      new RoundedBoxGeometry(2.55, 0.14, 2.95, 2, 0.04),
       tealMat
     );
     atriumRoof.position.set(0, 3.68, 0.05);
     atriumRoof.castShadow = true;
     st1.add(atriumRoof);
 
-    // Kanopi pintu masuk berlapis kayu
     const canopy = new THREE.Mesh(
-      new RoundedBoxGeometry(3.2, 0.16, 1.7, 3, 0.04),
+      new RoundedBoxGeometry(3.2, 0.16, 1.7, 2, 0.04),
       whiteConcreteMat
     );
     canopy.position.set(0.4, 1.28, 1.85);
@@ -796,7 +777,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
 
     [-0.95, 1.75].forEach((px) => {
       const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.09, 0.09, 1.24, 16),
+        new THREE.CylinderGeometry(0.09, 0.09, 1.24, 12),
         steelMat
       );
       pillar.position.set(px, 0.62, 2.45);
@@ -804,13 +785,12 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       st1.add(pillar);
     });
 
-    // Meja resepsionis Admin + layar RM di lobi kaca
     const adminDesk = buildClinicalDesk(1.7, 0.72, 0xffffff);
-    adminDesk.position.set(0, 0, 0.45);
+    adminDesk.position.set(0, 0, 0.55);
     st1.add(adminDesk);
 
-    const adminMonitor = buildMedicalMonitor(textures.admin, 0.84, 0.52);
-    adminMonitor.position.set(0.15, 0.82, 0.45);
+    const adminMonitor = buildMedicalMonitor(textures.admin, 0.88, 0.54);
+    adminMonitor.position.set(0.15, 0.82, 0.55);
     adminMonitor.rotation.y = -0.18;
     st1.add(adminMonitor);
 
@@ -819,10 +799,9 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       accentColor: 0x334155,
       seated: false,
     });
-    adminStaff.position.set(-0.4, 0, -0.05);
+    adminStaff.position.set(-0.4, 0, 0.02);
     st1.add(adminStaff);
 
-    // Tanda palang medis 3D rapi di atas atrium
     const crossV = new THREE.Mesh(
       new RoundedBoxGeometry(0.16, 0.56, 0.08, 2, 0.03),
       tealMat
@@ -835,7 +814,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     crossH.position.set(0, 4.1, 1.38);
     st1.add(crossV, crossH);
 
-    // Pepohonan taman RS
     const tree1 = buildArchitecturalTree(1.05);
     tree1.position.set(-4.1, 0, 2.2);
     const tree2 = buildArchitecturalTree(0.88);
@@ -850,9 +828,8 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     // =========================================================================
     const st2 = new THREE.Group();
     st2.position.set(11.5, 0, -2.0);
-    st2.add(buildStationPlinth(3.2, 2.7, true));
+    st2.add(buildStationPlinth(3.2, 2.7, glassWallMat, true));
 
-    // Aksen panel kayu hangat di belakang dokter
     const woodBack = new THREE.Mesh(
       new RoundedBoxGeometry(2.1, 2.2, 0.08, 2, 0.02),
       oakMat
@@ -869,16 +846,14 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     cpoeMonitor.rotation.y = -0.22;
     st2.add(cpoeMonitor);
 
-    // Tablet CPOE miring di kanan meja
     const tabletStand = new THREE.Mesh(
-      new RoundedBoxGeometry(0.42, 0.3, 0.03, 3, 0.01),
+      new RoundedBoxGeometry(0.42, 0.3, 0.03, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3 })
     );
     tabletStand.position.set(1.3, 0.96, -0.1);
     tabletStand.rotation.set(-0.35, -0.45, 0);
     st2.add(tabletStand);
 
-    // Stetoskop melengkung (TubeGeometry) di atas meja
     const stethCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.35, 0.84, 0.08),
       new THREE.Vector3(-0.1, 0.85, 0.22),
@@ -886,24 +861,23 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       new THREE.Vector3(0.28, 0.84, -0.02),
     ]);
     const stethTube = new THREE.Mesh(
-      new THREE.TubeGeometry(stethCurve, 24, 0.016, 8, false),
+      new THREE.TubeGeometry(stethCurve, 18, 0.016, 6, false),
       tealMat
     );
     const stethBell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.055, 0.024, 20),
+      new THREE.CylinderGeometry(0.055, 0.055, 0.024, 14),
       steelMat
     );
     stethBell.position.set(0.28, 0.84, -0.02);
     st2.add(stethTube, stethBell);
 
-    // Kursi ergonomis teal + Figur Dokter Pengirim
     const chairSeat = new THREE.Mesh(
-      new RoundedBoxGeometry(0.62, 0.09, 0.56, 3, 0.03),
+      new RoundedBoxGeometry(0.62, 0.09, 0.56, 2, 0.03),
       tealMat
     );
     chairSeat.position.set(-0.3, 0.48, -1.05);
     const chairBack = new THREE.Mesh(
-      new RoundedBoxGeometry(0.58, 0.72, 0.09, 3, 0.03),
+      new RoundedBoxGeometry(0.58, 0.72, 0.09, 2, 0.03),
       tealMat
     );
     chairBack.position.set(-0.3, 0.88, -1.32);
@@ -924,18 +898,16 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     // =========================================================================
     const st3 = new THREE.Group();
     st3.position.set(20.5, 0, -10.5);
-    st3.add(buildStationPlinth(3.6, 3.0, true));
+    st3.add(buildStationPlinth(3.6, 3.0, glassWallMat, true));
 
-    // Meja kerja stainless steel laboratorium
     const labBench = buildClinicalDesk(3.4, 1.25, 0xeef3f7);
     labBench.position.set(0.2, 0, -0.2);
     st3.add(labBench);
 
-    // Instrumen Hematology & Chemistry Analyzer (halus & detail)
     const analyzerGroup = new THREE.Group();
     analyzerGroup.position.set(1.15, 0.82, -0.4);
     const analyzerBody = new THREE.Mesh(
-      new RoundedBoxGeometry(1.18, 0.92, 0.82, 5, 0.07),
+      new RoundedBoxGeometry(1.18, 0.92, 0.82, 3, 0.07),
       whiteConcreteMat
     );
     analyzerBody.position.y = 0.46;
@@ -943,7 +915,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     analyzerGroup.add(analyzerBody);
 
     const analyzerWindow = new THREE.Mesh(
-      new RoundedBoxGeometry(0.52, 0.44, 0.05, 3, 0.02),
+      new RoundedBoxGeometry(0.52, 0.44, 0.05, 2, 0.02),
       glassMat
     );
     analyzerWindow.position.set(-0.24, 0.48, 0.41);
@@ -962,7 +934,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     analyzerGroup.add(analyzerScreen);
 
     const analyzerStatusLed = new THREE.Mesh(
-      new THREE.SphereGeometry(0.032, 16, 12),
+      new THREE.SphereGeometry(0.032, 12, 10),
       new THREE.MeshStandardMaterial({
         color: 0x2dd4bf,
         emissive: 0x14b8a6,
@@ -973,17 +945,16 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     analyzerGroup.add(analyzerStatusLed);
     st3.add(analyzerGroup);
 
-    // Centrifuge meja dengan rotor berputar di dalamnya
     const centrifuge = new THREE.Group();
     centrifuge.position.set(-1.05, 0.82, -0.35);
     const centBase = new THREE.Mesh(
-      new RoundedBoxGeometry(0.68, 0.34, 0.64, 4, 0.06),
+      new RoundedBoxGeometry(0.68, 0.34, 0.64, 3, 0.06),
       whiteConcreteMat
     );
     centBase.position.y = 0.17;
     centBase.castShadow = true;
     const centLid = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.26, 0.28, 0.08, 28),
+      new THREE.CylinderGeometry(0.26, 0.28, 0.08, 20),
       glassMat
     );
     centLid.position.y = 0.38;
@@ -992,7 +963,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     for (let i = 0; i < 6; i++) {
       const angle = (i / 6) * Math.PI * 2;
       const slot = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.03, 0.03, 0.06, 12),
+        new THREE.CylinderGeometry(0.03, 0.03, 0.06, 10),
         tealMat
       );
       slot.position.set(Math.cos(angle) * 0.14, 0, Math.sin(angle) * 0.14);
@@ -1001,7 +972,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     centrifuge.add(centBase, centLid, centrifugeRotor);
     st3.add(centrifuge);
 
-    // Rak tabung vacutainer kaca dengan tutup ungu & merah + cairan darah
     const rackGroup = new THREE.Group();
     rackGroup.position.set(0.05, 0.82, 0.16);
     const rackBase = new THREE.Mesh(
@@ -1023,29 +993,22 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       color: 0xdc2626,
       roughness: 0.35,
     });
+    const tubeGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.24, 12);
+    const bloodGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.13, 10);
+    const capGeo = new THREE.CylinderGeometry(0.027, 0.027, 0.045, 12);
 
     for (let i = 0; i < 8; i++) {
       const tx = -0.3 + i * 0.086;
-      const tube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.024, 0.024, 0.24, 16),
-        glassMat
-      );
+      const tube = new THREE.Mesh(tubeGeo, glassMat);
       tube.position.set(tx, 0.17, 0);
-      const blood = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.019, 0.019, 0.13, 14),
-        bloodMat
-      );
+      const blood = new THREE.Mesh(bloodGeo, bloodMat);
       blood.position.set(tx, 0.12, 0);
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.027, 0.027, 0.045, 16),
-        i < 4 ? capPurple : capRed
-      );
+      const cap = new THREE.Mesh(capGeo, i < 4 ? capPurple : capRed);
       cap.position.set(tx, 0.3, 0);
       rackGroup.add(tube, blood, cap);
     }
     st3.add(rackGroup);
 
-    // Garis laser pemindai barcode halus
     const scanBeam = new THREE.Mesh(
       new THREE.PlaneGeometry(0.32, 0.014),
       new THREE.MeshBasicMaterial({
@@ -1059,7 +1022,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     scanBeam.rotation.x = Math.PI / 2;
     st3.add(scanBeam);
 
-    // Figur Analis Lab (ATLM) bersarung tangan teal memegang barcode scanner
     const analystFig = buildStylizedClinician({
       coatColor: 0xffffff,
       accentColor: 0x334155,
@@ -1071,7 +1033,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     analystFig.rotation.y = 0.08;
     st3.add(analystFig);
 
-    // Monitor LIS Lab di belakang kanan
     const labMonitor = buildMedicalMonitor(textures.analyzer, 1.05, 0.62);
     labMonitor.position.set(-0.95, 0.82, -1.65);
     labMonitor.rotation.y = 0.25;
@@ -1083,27 +1044,25 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     // =========================================================================
     const st4 = new THREE.Group();
     st4.position.set(15.0, 0, -22.0);
-    st4.add(buildStationPlinth(3.3, 2.8, true));
+    st4.add(buildStationPlinth(3.3, 2.8, glassWallMat, true));
 
     const patDesk = buildClinicalDesk(2.8, 1.2, 0xf8fafc);
     patDesk.position.set(0.25, 0, -0.15);
     st4.add(patDesk);
 
-    // Mikroskop binokular patologi anatomi berpresisi tinggi (diperbesar sedikit sebagai centerpiece)
     const microscope = new THREE.Group();
     microscope.position.set(0.15, 0.82, 0.08);
     microscope.scale.setScalar(1.38);
 
     const mBase = new THREE.Mesh(
-      new RoundedBoxGeometry(0.48, 0.09, 0.58, 4, 0.025),
+      new RoundedBoxGeometry(0.48, 0.09, 0.58, 3, 0.025),
       whiteConcreteMat
     );
     mBase.position.y = 0.045;
     mBase.castShadow = true;
 
-    // Lampu kondensor bawah hangat yang menyorot preparat H&E
     const condenserGlow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.065, 0.075, 0.04, 24),
+      new THREE.CylinderGeometry(0.065, 0.075, 0.04, 18),
       new THREE.MeshStandardMaterial({
         color: 0xfff7d6,
         emissive: 0xfde68a,
@@ -1113,7 +1072,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     condenserGlow.position.set(0, 0.1, 0.08);
 
     const mArm = new THREE.Mesh(
-      new RoundedBoxGeometry(0.14, 0.56, 0.14, 4, 0.03),
+      new RoundedBoxGeometry(0.14, 0.56, 0.14, 3, 0.03),
       whiteConcreteMat
     );
     mArm.position.set(0, 0.36, -0.17);
@@ -1126,7 +1085,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     );
     mAccent.position.set(0, 0.44, -0.23);
 
-    // Meja preparat hitam mekanis
     const stageMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       roughness: 0.35,
@@ -1138,7 +1096,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     );
     mStage.position.set(0, 0.31, 0.07);
 
-    // Kaca preparat biopsi berpewarnaan H&E pink-ungu
     const slideGlass = new THREE.Mesh(
       new THREE.BoxGeometry(0.24, 0.012, 0.09),
       glassMat
@@ -1155,16 +1112,15 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     );
     heStain.position.set(0, 0.334, 0.08);
 
-    // Turret lensa objektif logam mengilap
     const nosepiece = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.1, 0.06, 24),
+      new THREE.CylinderGeometry(0.09, 0.1, 0.06, 18),
       stageMat
     );
     nosepiece.position.set(0, 0.52, 0.06);
 
     [-0.045, 0, 0.045].forEach((ox, idx) => {
       const lens = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.022, 0.016, idx === 1 ? 0.11 : 0.085, 16),
+        new THREE.CylinderGeometry(0.022, 0.016, idx === 1 ? 0.11 : 0.085, 12),
         steelMat
       );
       lens.position.set(ox, idx === 1 ? 0.445 : 0.46, 0.08);
@@ -1172,16 +1128,15 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       microscope.add(lens);
     });
 
-    // Kepala prisma & dua lensa okuler binokular
     const headBlock = new THREE.Mesh(
-      new RoundedBoxGeometry(0.18, 0.14, 0.24, 3, 0.025),
+      new RoundedBoxGeometry(0.18, 0.14, 0.24, 2, 0.025),
       whiteConcreteMat
     );
     headBlock.position.set(0, 0.62, -0.02);
 
     [-0.048, 0.048].forEach((ex) => {
       const eyeTube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.028, 0.024, 0.18, 18),
+        new THREE.CylinderGeometry(0.028, 0.024, 0.18, 14),
         stageMat
       );
       eyeTube.position.set(ex, 0.72, 0.08);
@@ -1202,19 +1157,18 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     );
     st4.add(microscope);
 
-    // Cahaya lembut di sekitar meja mikroskop
     const scopeLight = new THREE.PointLight(0xfde68a, 1.4, 3.2, 2);
     scopeLight.position.set(0.15, 1.25, 0.2);
     st4.add(scopeLight);
 
-    // Baki aluminium berisi 4 preparat kaca H&E tambahan
     const tray = new THREE.Mesh(
-      new RoundedBoxGeometry(0.44, 0.03, 0.62, 3, 0.01),
+      new RoundedBoxGeometry(0.44, 0.03, 0.62, 2, 0.01),
       steelMat
     );
     tray.position.set(1.02, 0.835, 0.18);
     st4.add(tray);
 
+    const spotMat = new THREE.MeshStandardMaterial({ color: 0xc026d3, roughness: 0.3 });
     for (let i = 0; i < 4; i++) {
       const sGlass = new THREE.Mesh(
         new THREE.BoxGeometry(0.32, 0.012, 0.1),
@@ -1223,19 +1177,17 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       sGlass.position.set(1.02, 0.858, -0.04 + i * 0.14);
       const sSpot = new THREE.Mesh(
         new THREE.BoxGeometry(0.1, 0.014, 0.06),
-        new THREE.MeshStandardMaterial({ color: 0xc026d3, roughness: 0.3 })
+        spotMat
       );
       sSpot.position.set(1.02, 0.86, -0.04 + i * 0.14);
       st4.add(sGlass, sSpot);
     }
 
-    // Monitor Patologi Digital (Sinoptik CAP + Foto H&E)
     const patMonitor = buildMedicalMonitor(textures.patolog, 1.22, 0.74);
     patMonitor.position.set(1.05, 0.82, -0.5);
     patMonitor.rotation.y = -0.32;
     st4.add(patMonitor);
 
-    // Figur Dokter Spesialis Patologi
     const patologFig = buildStylizedClinician({
       coatColor: 0xffffff,
       accentColor: 0x0f172a,
@@ -1251,30 +1203,25 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     // =========================================================================
     const st5 = new THREE.Group();
     st5.position.set(2.5, 0, -24.0);
-    st5.add(buildStationPlinth(3.6, 3.0, true));
+    st5.add(buildStationPlinth(3.6, 3.0, glassWallMat, true));
 
-    // Rak server kaca buram arsitektural (bukan gelap cyberpunk)
     const serverBars: THREE.Mesh[] = [];
+    const rackGeo = new RoundedBoxGeometry(0.76, 1.85, 0.62, 3, 0.05);
+    const bladeGeo = new RoundedBoxGeometry(0.62, 0.16, 0.48, 2, 0.02);
+    const ledGeo = new THREE.BoxGeometry(0.32, 0.026, 0.02);
+
     [-1.1, 0, 1.1].forEach((sx, idx) => {
-      const rack = new THREE.Mesh(
-        new RoundedBoxGeometry(0.76, 1.85, 0.62, 4, 0.05),
-        glassMat
-      );
+      const rack = new THREE.Mesh(rackGeo, glassMat);
       rack.position.set(sx, 0.92, -0.95);
-      rack.castShadow = true;
       st5.add(rack);
 
-      // Lapisan modul server internal & bar LED teal lembut
       for (let b = 0; b < 5; b++) {
-        const blade = new THREE.Mesh(
-          new RoundedBoxGeometry(0.62, 0.16, 0.48, 2, 0.02),
-          steelMat
-        );
+        const blade = new THREE.Mesh(bladeGeo, steelMat);
         blade.position.set(sx, 0.34 + b * 0.3, -0.95);
         st5.add(blade);
 
         const led = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.026, 0.02),
+          ledGeo,
           new THREE.MeshStandardMaterial({
             color: 0x2dd4bf,
             emissive: 0x0f9b8e,
@@ -1287,19 +1234,17 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       }
     });
 
-    // Prisma Awan Kaca Kristal (SATUSEHAT Cloud) melayang di atas rak server
+    // Prisma Awan Kaca Kristal (SATUSEHAT Cloud) — reflektif cepat tanpa transmission pass
     const cloudHub = new THREE.Group();
     cloudHub.position.set(0, 2.75, -0.95);
     const cloudMat = new THREE.MeshPhysicalMaterial({
-      color: 0xd9f7f4,
-      roughness: 0.08,
-      metalness: 0.1,
-      transmission: 0.78,
-      transparent: true,
-      opacity: 0.88,
-      ior: 1.42,
-      thickness: 0.8,
+      color: 0xdff7f4,
+      roughness: 0.1,
+      metalness: 0.16,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      transparent: true,
+      opacity: 0.82,
     });
     const cloudNodes: Array<[number, number, number, number]> = [
       [0, 0.14, 0, 0.52],
@@ -1309,13 +1254,12 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       [0.24, 0.28, 0.12, 0.3],
     ];
     cloudNodes.forEach(([cx, cy, cz, r]) => {
-      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), cloudMat);
+      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), cloudMat);
       puff.position.set(cx, cy, cz);
       cloudHub.add(puff);
     });
-    // Cincin orbit optik tipis di sekitar awan FHIR
     const orbitRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.92, 0.018, 12, 64),
+      new THREE.TorusGeometry(0.92, 0.018, 10, 48),
       new THREE.MeshStandardMaterial({
         color: 0x2dd4bf,
         emissive: 0x14b8a6,
@@ -1326,7 +1270,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     cloudHub.add(orbitRing);
     st5.add(cloudHub);
 
-    // Filamen optik menghubungkan 3 server ke awan SATUSEHAT
     [-1.1, 0, 1.1].forEach((sx) => {
       const fCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(sx, 1.84, -0.95),
@@ -1334,7 +1277,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
         new THREE.Vector3(sx * 0.18, 2.55, -0.95),
       ]);
       const filament = new THREE.Mesh(
-        new THREE.TubeGeometry(fCurve, 20, 0.022, 8, false),
+        new THREE.TubeGeometry(fCurve, 16, 0.022, 6, false),
         new THREE.MeshStandardMaterial({
           color: 0x14b8a6,
           emissive: 0x0f9b8e,
@@ -1344,7 +1287,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       st5.add(filament);
     });
 
-    // Meja monitoring IT RS + layar FHIR R4 201 Created
     const itDesk = buildClinicalDesk(2.1, 0.9, 0xffffff);
     itDesk.position.set(0.25, 0, 0.85);
     st5.add(itDesk);
@@ -1369,9 +1311,8 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     // =========================================================================
     const st6 = new THREE.Group();
     st6.position.set(-8.5, 0, -13.5);
-    st6.add(buildStationPlinth(3.3, 2.8, true));
+    st6.add(buildStationPlinth(3.3, 2.8, glassWallMat, true));
 
-    // Panel kayu ek hangat sebagai latar konsultasi ramah pasien
     for (let i = 0; i < 12; i++) {
       const slat = new THREE.Mesh(
         new THREE.BoxGeometry(0.11, 2.35, 0.06),
@@ -1385,15 +1326,13 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     careDesk.position.set(0.25, 0, -0.15);
     st6.add(careDesk);
 
-    // Layar laporan final terverifikasi + centang hijau-teal
     const finalMonitor = buildMedicalMonitor(textures.report, 1.32, 0.8);
     finalMonitor.position.set(0.42, 0.82, -0.35);
     finalMonitor.rotation.y = -0.18;
     st6.add(finalMonitor);
 
-    // Tanaman hias pot keramik di sudut meja/ruang
     const pot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.16, 0.36, 20),
+      new THREE.CylinderGeometry(0.22, 0.16, 0.36, 14),
       whiteConcreteMat
     );
     pot.position.set(1.95, 0.18, -0.8);
@@ -1401,7 +1340,6 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     plant.position.set(1.95, 0.22, -0.8);
     st6.add(pot, plant);
 
-    // Dokter pengirim menyambut hasil final
     const finalDoctor = buildStylizedClinician({
       coatColor: 0xffffff,
       accentColor: 0x0f6e67,
@@ -1413,28 +1351,28 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     scene.add(st6);
 
     // =========================================================================
-    // JALUR DATA OPTIK 3D YANG MENGHUBUNGKAN SELURUH 6 STASIUN (ESTAFET NYATA)
+    // JALUR DATA OPTIK 3D YANG MENGHUBUNGKAN SELURUH 6 STASIUN
     // =========================================================================
     const loopCurve = new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(0, 0.04, 2.2), // St 1 Admin
+        new THREE.Vector3(0, 0.04, 2.2),
         new THREE.Vector3(6.2, 0.04, 1.2),
-        new THREE.Vector3(11.5, 0.04, -2.0), // St 2 Dokter CPOE
+        new THREE.Vector3(11.5, 0.04, -2.0),
         new THREE.Vector3(17.5, 0.04, -5.2),
-        new THREE.Vector3(20.5, 0.04, -10.5), // St 3 Analis Lab
+        new THREE.Vector3(20.5, 0.04, -10.5),
         new THREE.Vector3(19.5, 0.04, -17.0),
-        new THREE.Vector3(15.0, 0.04, -22.0), // St 4 Patolog Mikroskop
+        new THREE.Vector3(15.0, 0.04, -22.0),
         new THREE.Vector3(8.8, 0.04, -24.5),
-        new THREE.Vector3(2.5, 0.04, -24.0), // St 5 IT RS SATUSEHAT
+        new THREE.Vector3(2.5, 0.04, -24.0),
         new THREE.Vector3(-4.2, 0.04, -20.5),
-        new THREE.Vector3(-8.5, 0.04, -13.5), // St 6 Kembali ke Dokter
+        new THREE.Vector3(-8.5, 0.04, -13.5),
         new THREE.Vector3(-5.8, 0.04, -5.5),
       ],
       true
     );
 
     const conduitMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(loopCurve, 180, 0.065, 10, true),
+      new THREE.TubeGeometry(loopCurve, 140, 0.065, 8, true),
       new THREE.MeshStandardMaterial({
         color: 0x0f6e67,
         emissive: 0x0d9488,
@@ -1444,62 +1382,127 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     );
     scene.add(conduitMesh);
 
-    // 26 paket data FHIR bercahaya yang mengalir kontinu menyusuri seluruh siklus 6 stasiun
-    const packetGeo = new THREE.SphereGeometry(0.11, 14, 12);
+    // 22 paket data optik dengan InstancedMesh (hanya 1 draw call untuk semua 22 bola!)
+    const packetCount = 22;
+    const packetGeo = new THREE.SphereGeometry(0.11, 10, 8);
     const packetMat = new THREE.MeshStandardMaterial({
       color: 0x5eead4,
       emissive: 0x14b8a6,
       emissiveIntensity: 2.0,
       roughness: 0.15,
     });
-    const packets: THREE.Mesh[] = [];
-    const packetCount = 26;
-    for (let i = 0; i < packetCount; i++) {
-      const p = new THREE.Mesh(packetGeo, packetMat);
-      scene.add(p);
-      packets.push(p);
-    }
+    const packetInstanced = new THREE.InstancedMesh(
+      packetGeo,
+      packetMat,
+      packetCount
+    );
+    scene.add(packetInstanced);
+
+    // Render bayangan statis tepat 1 kali sekarang
+    renderer.shadowMap.needsUpdate = true;
 
     // =========================================================================
-    // REL KAMERA 3D CATMULL-ROM HALUS (6 TITIK FOKUS DI KANAN-TENGAH LAYAR)
+    // MEKANISME ZOOM & GLIDE KONTINU C1 (TANPA LONCATAN DI BATAS BAB)
+    // Tiap bab: 0.00..0.64 zoom-in mulus (wide -> close) ke fokus ruangan,
+    //           0.64..1.00 meluncur melengkung (arc) mulus ke `wide` bab berikutnya!
     // =========================================================================
-    // Posisi lookAt digeser sedikit ke kiri objek agar subjek 3D utama tampil di kanan-tengah
-    // dan ruang kosong kiri layar selalu lapang untuk teks storytelling!
-    const cameraPath = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-4.2, 5.2, 13.8), // Bab 1: Gedung RS & Admin (establishing)
-      new THREE.Vector3(8.6, 2.75, 4.1), // Bab 2: Zoom masuk ke Dokter Pengirim CPOE
-      new THREE.Vector3(17.4, 2.6, -4.6), // Bab 3: Meluncur ke Analis Lab & Analyzer
-      new THREE.Vector3(12.2, 2.25, -17.4), // Bab 4: Macro push-in ke Mikroskop Patolog H&E
-      new THREE.Vector3(-0.8, 3.0, -17.4), // Bab 5: Paviliun IT RS & Awan FHIR SATUSEHAT
-      new THREE.Vector3(-11.4, 2.55, -7.8), // Bab 6: Kembali ke Dokter Pengirim (siklus tuntas)
-    ]);
+    const stations: StationCameraPose[] = [
+      {
+        // Bab 1: Gedung RS -> Zoom-in ke Atrium & Meja Admin RM
+        widePos: new THREE.Vector3(-5.8, 5.8, 15.2),
+        wideLook: new THREE.Vector3(-0.9, 1.9, 0.0),
+        closePos: new THREE.Vector3(-2.3, 2.35, 6.8),
+        closeLook: new THREE.Vector3(-0.35, 1.25, 0.45),
+      },
+      {
+        // Bab 2: Ruang Dokter Pengirim -> Zoom-in ke Layar CPOE LOINC & Stetoskop
+        widePos: new THREE.Vector3(7.6, 3.6, 5.2),
+        wideLook: new THREE.Vector3(10.6, 1.35, -2.0),
+        closePos: new THREE.Vector3(9.6, 1.95, 1.55),
+        closeLook: new THREE.Vector3(11.35, 1.25, -2.1),
+      },
+      {
+        // Bab 3: Ruang Lab Patologi -> Zoom-in ke Analis, Barcode Vacutainer & Analyzer
+        widePos: new THREE.Vector3(16.4, 3.5, -3.4),
+        wideLook: new THREE.Vector3(19.6, 1.25, -10.5),
+        closePos: new THREE.Vector3(18.8, 1.9, -7.1),
+        closeLook: new THREE.Vector3(20.45, 1.18, -10.4),
+      },
+      {
+        // Bab 4: Ruang Patologi Anatomi -> Macro Zoom-in ke Mikroskop & Preparat H&E
+        widePos: new THREE.Vector3(11.2, 3.1, -15.8),
+        wideLook: new THREE.Vector3(14.3, 1.25, -21.9),
+        closePos: new THREE.Vector3(13.5, 1.78, -19.3),
+        closeLook: new THREE.Vector3(15.05, 1.22, -21.9),
+      },
+      {
+        // Bab 5: Paviliun IT RS -> Zoom-in ke Awan FHIR R4 & Layar 201 Created
+        widePos: new THREE.Vector3(-1.8, 3.8, -16.4),
+        wideLook: new THREE.Vector3(1.6, 1.7, -24.0),
+        closePos: new THREE.Vector3(0.6, 2.2, -19.7),
+        closeLook: new THREE.Vector3(2.3, 1.62, -23.85),
+      },
+      {
+        // Bab 6: Kembali ke Dokter Pengirim -> Zoom-in ke Laporan Final & Grafik Tren
+        widePos: new THREE.Vector3(-12.6, 3.4, -6.8),
+        wideLook: new THREE.Vector3(-9.2, 1.3, -13.5),
+        closePos: new THREE.Vector3(-10.1, 1.92, -10.1),
+        closeLook: new THREE.Vector3(-8.45, 1.28, -13.6),
+      },
+    ];
 
-    const lookAtPath = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-1.1, 1.85, 0.2), // Bab 1
-      new THREE.Vector3(10.6, 1.25, -2.0), // Bab 2
-      new THREE.Vector3(19.6, 1.2, -10.5), // Bab 3
-      new THREE.Vector3(14.3, 1.22, -21.9), // Bab 4
-      new THREE.Vector3(1.6, 1.65, -24.1), // Bab 5
-      new THREE.Vector3(-9.3, 1.25, -13.6), // Bab 6
-    ]);
+    const currentCamPos = stations[0].widePos.clone();
+    const targetCamPos = stations[0].widePos.clone();
+    const currentLookAt = stations[0].wideLook.clone();
+    const targetLookAt = stations[0].wideLook.clone();
+    const dummyMatrix = new THREE.Matrix4();
+    const tmpPacketPos = new THREE.Vector3();
 
-    const currentCamPos = new THREE.Vector3();
-    const targetCamPos = new THREE.Vector3();
-    const currentLookAt = new THREE.Vector3();
-    const targetLookAt = new THREE.Vector3();
-
-    // Posisikan awal tanpa lonjakan
-    cameraPath.getPoint(0, currentCamPos);
-    lookAtPath.getPoint(0, currentLookAt);
     camera.position.copy(currentCamPos);
     camera.lookAt(currentLookAt);
 
-    let smoothedProgress = clamp(progressRef.current, 0, 1);
+    const evaluateCameraTarget = (
+      p: number,
+      outPos: THREE.Vector3,
+      outLook: THREE.Vector3
+    ) => {
+      const total = stations.length;
+      const clampedP = clamp(p, 0, 0.9999);
+      const scaled = clampedP * total;
+      const idx = Math.min(Math.floor(scaled), total - 1);
+      const local = scaled - idx;
+      const st = stations[idx];
 
+      // Bab terakhir: seluruh rentang 0..1 melakukan zoom-in halus lalu diam tenang di close-up
+      if (idx === total - 1) {
+        const z = smoothstep(local / 0.72);
+        outPos.lerpVectors(st.widePos, st.closePos, z);
+        outLook.lerpVectors(st.wideLook, st.closeLook, z);
+        return;
+      }
+
+      if (local <= 0.64) {
+        // Fase 1 (0..0.64): Zoom-in halus dari wide -> close di dalam ruangan aktif
+        const z = smoothstep(local / 0.64);
+        outPos.lerpVectors(st.widePos, st.closePos, z);
+        outLook.lerpVectors(st.wideLook, st.closeLook, z);
+      } else {
+        // Fase 2 (0.64..1.00): Meluncur melengkung (arc) keluar ke posisi wide ruangan berikutnya
+        // Karena berakhir tepat di next.widePos, tidak ada lonjakan saat masuk bab berikutnya!
+        const next = stations[idx + 1];
+        const g = smoothstep((local - 0.64) / 0.36);
+        outPos.lerpVectors(st.closePos, next.widePos, g);
+        // Angkat sedikit di puncak perpindahan agar kamera meluncur di atas jalur data, bebas nabrak dinding
+        outPos.y += Math.sin(g * Math.PI) * 1.45;
+        outLook.lerpVectors(st.closeLook, next.wideLook, g);
+      }
+    };
+
+    const pointer = { x: 0, y: 0 };
     const handlePointerMove = (e: PointerEvent) => {
       if (prefersReducedMotion) return;
-      pointerRef.current.x = (e.clientX / Math.max(window.innerWidth, 1) - 0.5) * 2;
-      pointerRef.current.y = (e.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2;
+      pointer.x = (e.clientX / Math.max(window.innerWidth, 1) - 0.5) * 2;
+      pointer.y = (e.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2;
     };
 
     const handleResize = () => {
@@ -1514,98 +1517,98 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('resize', handleResize);
 
+    // Hentikan loop render otomatis saat kanvas tidak terlihat di layar (misal saat mengisi form di bawah)
+    let isVisible = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        isVisible = entries[0]?.isIntersecting ?? true;
+      },
+      { threshold: 0.01 }
+    );
+    observer.observe(container);
+
     let rafId = 0;
-    const clock = new THREE.Clock();
+    let lastTime = performance.now();
+    let elapsed = 0;
 
-    const animate = () => {
+    const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
 
-      const desired = clamp(progressRef.current, 0, 1);
-      smoothedProgress += (desired - smoothedProgress) * (prefersReducedMotion ? 1 : 0.085);
+      if (!isVisible || document.hidden) return;
+      elapsed += dt;
 
-      // Kurva jeda per-stasiun (station-dwell):
-      // Kamera menetap dengan dolly halus saat narasi bab dibaca (0..0.72),
-      // lalu meluncur mulus mengikuti jalur data 3D ke stasiun berikutnya (0.72..1.00).
-      const totalStations = 6;
-      const chapterFloat = smoothedProgress * totalStations;
-      const stationIdx = Math.min(Math.floor(chapterFloat), totalStations - 1);
-      const localP = chapterFloat - stationIdx;
-      const transition = clamp((localP - 0.72) / 0.28, 0, 1);
-      const easedTransition = transition * transition * (3 - 2 * transition);
-      const curveT = clamp(
-        (stationIdx + (stationIdx < totalStations - 1 ? easedTransition : 0)) /
-          (totalStations - 1),
-        0,
-        1
-      );
+      evaluateCameraTarget(progressRef.current, targetCamPos, targetLookAt);
 
-      cameraPath.getPoint(curveT, targetCamPos);
-      lookAtPath.getPoint(curveT, targetLookAt);
-
-      // Micro-zoom sangat halus selama menetap di dalam stasiun agar terasa hidup
       if (!prefersReducedMotion) {
-        const dwellZoom = clamp(localP / 0.72, 0, 1) * 0.42;
-        const dirToLook = targetLookAt.clone().sub(targetCamPos).normalize();
-        targetCamPos.addScaledVector(dirToLook, dwellZoom);
+        targetCamPos.x += pointer.x * 0.24;
+        targetCamPos.y += -pointer.y * 0.14;
       }
 
-      // Paralaks kursor sangat lembut agar kedalaman 3D terasa hidup
-      const px = prefersReducedMotion ? 0 : pointerRef.current.x * 0.32;
-      const py = prefersReducedMotion ? 0 : -pointerRef.current.y * 0.18;
-      targetCamPos.x += px;
-      targetCamPos.y += py;
-
-      currentCamPos.lerp(targetCamPos, prefersReducedMotion ? 1 : 0.12);
-      currentLookAt.lerp(targetLookAt, prefersReducedMotion ? 1 : 0.12);
+      // Damping eksponensial frame-rate independent (responsif & bebas patah-patah di 60Hz/120Hz)
+      const alpha = prefersReducedMotion ? 1 : 1 - Math.exp(-9.5 * dt);
+      currentCamPos.lerp(targetCamPos, alpha);
+      currentLookAt.lerp(targetLookAt, alpha);
       camera.position.copy(currentCamPos);
       camera.lookAt(currentLookAt);
 
       if (!prefersReducedMotion) {
-        // Animasi mikro hidup di dalam dunia RS 3D
-        centrifugeRotor.rotation.y = elapsed * 5.2;
-        cloudHub.position.y = 2.75 + Math.sin(elapsed * 1.4) * 0.09;
-        cloudHub.rotation.y = elapsed * 0.28;
-        orbitRing.rotation.z = elapsed * 0.55;
+        centrifugeRotor.rotation.y = elapsed * 4.8;
+        cloudHub.position.y = 2.75 + Math.sin(elapsed * 1.4) * 0.08;
+        cloudHub.rotation.y = elapsed * 0.26;
+        orbitRing.rotation.z = elapsed * 0.5;
 
-        // Denyut lembut LED analyzer & server
-        const pulse = 1.2 + Math.sin(elapsed * 3.4) * 0.65;
+        const pulse = 1.2 + Math.sin(elapsed * 3.4) * 0.6;
         (analyzerStatusLed.material as THREE.MeshStandardMaterial).emissiveIntensity =
           pulse;
         serverBars.forEach((bar, idx) => {
           (bar.material as THREE.MeshStandardMaterial).emissiveIntensity =
-            1.1 + Math.sin(elapsed * 2.8 + idx * 1.4) * 0.7;
+            1.1 + Math.sin(elapsed * 2.8 + idx * 1.4) * 0.65;
         });
 
-        // Paket data optik bergerak kontinu sepanjang jalur 6 stasiun
         for (let i = 0; i < packetCount; i++) {
-          const u = (i / packetCount + elapsed * 0.032) % 1;
-          loopCurve.getPointAt(u, packets[i].position);
-          packets[i].position.y += 0.05;
+          const u = (i / packetCount + elapsed * 0.03) % 1;
+          loopCurve.getPointAt(u, tmpPacketPos);
+          tmpPacketPos.y += 0.05;
+          dummyMatrix.makeTranslation(
+            tmpPacketPos.x,
+            tmpPacketPos.y,
+            tmpPacketPos.z
+          );
+          packetInstanced.setMatrixAt(i, dummyMatrix);
         }
-      } else {
+        packetInstanced.instanceMatrix.needsUpdate = true;
+      } else if (elapsed < 0.1) {
         for (let i = 0; i < packetCount; i++) {
-          loopCurve.getPointAt(i / packetCount, packets[i].position);
-          packets[i].position.y += 0.05;
+          loopCurve.getPointAt(i / packetCount, tmpPacketPos);
+          tmpPacketPos.y += 0.05;
+          dummyMatrix.makeTranslation(
+            tmpPacketPos.x,
+            tmpPacketPos.y,
+            tmpPacketPos.z
+          );
+          packetInstanced.setMatrixAt(i, dummyMatrix);
         }
+        packetInstanced.instanceMatrix.needsUpdate = true;
       }
 
       renderer.render(scene, camera);
     };
 
-    animate();
+    rafId = window.requestAnimationFrame(animate);
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      observer.disconnect();
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('resize', handleResize);
 
-      // Bersihkan seluruh memori WebGL agar tidak bocor saat navigasi
       Object.values(textures).forEach((t) => t.dispose());
       envTarget.dispose();
       pmrem.dispose();
       scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();
           if (Array.isArray(obj.material)) {
             obj.material.forEach((m) => m.dispose());
@@ -1616,7 +1619,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
       });
       renderer.dispose();
     };
-  }, []);
+  }, [progressRef]);
 
   if (webglFailed) {
     return (
@@ -1630,8 +1633,7 @@ export function HospitalStoryCanvas({ progress }: HospitalStoryCanvasProps) {
     <div className="relative h-full w-full overflow-hidden bg-[#eaf1f5]">
       <div ref={containerRef} className="h-full w-full" aria-hidden="true" />
 
-      {/* Gradasi alabaster tipis HANYA di tepi kiri (desktop) & bawah (mobile)
-          agar teks editorial tetap kontras tinggi tanpa kotak tebal yang menutupi 3D */}
+      {/* Gradasi alabaster tipis HANYA di tepi kiri (desktop) & bawah (mobile) */}
       <div
         className="pointer-events-none absolute inset-0 z-20 hidden md:block"
         style={{

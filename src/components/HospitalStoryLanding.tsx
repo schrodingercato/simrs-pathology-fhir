@@ -184,7 +184,15 @@ function stageProgress(local: number, start: number, end: number): number {
 export function HospitalStoryLanding() {
   const { login } = useUserRole();
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const scrollProgressRef = useRef(0);
+  const activeIdxRef = useRef(0);
+  const beat1Ref = useRef<HTMLDivElement | null>(null);
+  const beat2Ref = useRef<HTMLParagraphElement | null>(null);
+  const beat3Ref = useRef<HTMLDivElement | null>(null);
+  const introHintRef = useRef<HTMLParagraphElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+
+  const [activeChapterIndex, setActiveChapterIndex] = useState(0);
 
   // State Mode Entry (Simulasi vs Praktik)
   const [entryMode, setEntryMode] = useState<'simulation' | 'practice'>(
@@ -212,24 +220,67 @@ export function HospitalStoryLanding() {
 
   useEffect(() => {
     let rafId = 0;
+    const total = STORY_CHAPTERS.length;
 
-    const updateProgress = () => {
+    const applyScroll = () => {
       rafId = 0;
       const track = storyTrackRef.current;
       if (!track) return;
       const rect = track.getBoundingClientRect();
       const scrollable = Math.max(track.offsetHeight - window.innerHeight, 1);
-      const passed = clamp(-rect.top, 0, scrollable);
-      setScrollProgress(passed / scrollable);
+      const pct = clamp(-rect.top / scrollable, 0, 1);
+      scrollProgressRef.current = pct;
+
+      const scaled = clamp(pct, 0, 0.9999) * total;
+      const idx = Math.min(Math.floor(scaled), total - 1);
+      const local = scaled - idx;
+
+      if (idx !== activeIdxRef.current) {
+        activeIdxRef.current = idx;
+        setActiveChapterIndex(idx);
+      }
+
+      const isFirst = idx === 0;
+      const isLast = idx === total - 1;
+      const exitFade = isLast ? 1 : 1 - stageProgress(local, 0.76, 0.92);
+
+      const b1In = isFirst ? 1 : stageProgress(local, 0.02, 0.16);
+      const b2In = isFirst
+        ? stageProgress(local, 0.06, 0.26)
+        : stageProgress(local, 0.16, 0.34);
+      const b3In = isFirst
+        ? stageProgress(local, 0.24, 0.46)
+        : stageProgress(local, 0.34, 0.52);
+      const hintOp = isFirst ? 1 - stageProgress(local, 0.02, 0.14) : 0;
+
+      if (beat1Ref.current) {
+        beat1Ref.current.style.opacity = (b1In * exitFade).toFixed(3);
+        beat1Ref.current.style.transform = `translate3d(0, ${((1 - b1In) * 16 - (1 - exitFade) * 10).toFixed(1)}px, 0)`;
+      }
+      if (beat2Ref.current) {
+        beat2Ref.current.style.opacity = (b2In * exitFade).toFixed(3);
+        beat2Ref.current.style.transform = `translate3d(0, ${((1 - b2In) * 18 - (1 - exitFade) * 10).toFixed(1)}px, 0)`;
+      }
+      if (beat3Ref.current) {
+        beat3Ref.current.style.opacity = (b3In * exitFade).toFixed(3);
+        beat3Ref.current.style.transform = `translate3d(0, ${((1 - b3In) * 20 - (1 - exitFade) * 10).toFixed(1)}px, 0)`;
+      }
+      if (introHintRef.current) {
+        introHintRef.current.style.opacity = hintOp.toFixed(3);
+        introHintRef.current.style.display = hintOp > 0.02 ? 'inline-flex' : 'none';
+      }
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${Math.max(0.04, pct).toFixed(4)})`;
+      }
     };
 
     const onScroll = () => {
       if (!rafId) {
-        rafId = window.requestAnimationFrame(updateProgress);
+        rafId = window.requestAnimationFrame(applyScroll);
       }
     };
 
-    updateProgress();
+    applyScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
     return () => {
@@ -240,39 +291,8 @@ export function HospitalStoryLanding() {
   }, []);
 
   const totalChapters = STORY_CHAPTERS.length;
-  const scaled = clamp(scrollProgress, 0, 0.9999) * totalChapters;
-  const activeChapterIndex = Math.min(Math.floor(scaled), totalChapters - 1);
-  const localProgress = scaled - activeChapterIndex;
   const activeChapter = STORY_CHAPTERS[activeChapterIndex];
-
-  // Kemunculan teks bertahap (progressive reveal) di dalam setiap bab
-  const isFirstChapter = activeChapterIndex === 0;
   const isLastChapter = activeChapterIndex === totalChapters - 1;
-
-  const exitFade = isLastChapter
-    ? 1
-    : 1 - stageProgress(localProgress, 0.78, 0.94);
-
-  const beat1In = isFirstChapter
-    ? 1
-    : stageProgress(localProgress, 0.02, 0.18);
-  const beat2In = isFirstChapter
-    ? stageProgress(localProgress, 0.06, 0.28)
-    : stageProgress(localProgress, 0.18, 0.38);
-  const beat3In = isFirstChapter
-    ? stageProgress(localProgress, 0.28, 0.52)
-    : stageProgress(localProgress, 0.38, 0.58);
-  const introHintOpacity = isFirstChapter
-    ? 1 - stageProgress(localProgress, 0.02, 0.14)
-    : 0;
-
-  const beat1Opacity = beat1In * exitFade;
-  const beat2Opacity = beat2In * exitFade;
-  const beat3Opacity = beat3In * exitFade;
-
-  const beat1Y = (1 - beat1In) * 18 - (1 - exitFade) * 12;
-  const beat2Y = (1 - beat2In) * 20 - (1 - exitFade) * 12;
-  const beat3Y = (1 - beat3In) * 22 - (1 - exitFade) * 12;
 
   const jumpToChapter = (chapterIndex: number) => {
     const track = storyTrackRef.current;
@@ -280,8 +300,8 @@ export function HospitalStoryLanding() {
     const clampedIdx = clamp(chapterIndex, 0, totalChapters - 1);
     const trackTop = track.getBoundingClientRect().top + window.scrollY;
     const scrollable = Math.max(track.offsetHeight - window.innerHeight, 1);
-    // Lompat ke posisi 60% bab agar kamera tepat di ruangan tujuannya & seluruh teks bertahap tampil penuh
-    const targetProgress = (clampedIdx + 0.6) / totalChapters;
+    // Lompat ke posisi 58% bab: tepat di close-up zoom ruangan & semua teks bertahap sudah tampil utuh
+    const targetProgress = (clampedIdx + 0.58) / totalChapters;
     window.scrollTo({
       top: trackTop + targetProgress * scrollable,
       behavior: 'smooth',
@@ -417,17 +437,14 @@ export function HospitalStoryLanding() {
       >
         <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-full overflow-hidden border-b border-[var(--line)]">
           {/* Kanvas 3D WebGL Penuh */}
-          <HospitalStoryCanvas progress={scrollProgress} />
+          <HospitalStoryCanvas progressRef={scrollProgressRef} />
 
           {/* Teks Editorial Mengambang di Sisi Kiri (Daylight High-Contrast, Tanpa Kotak Menutupi 3D) */}
           <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-end md:justify-center px-5 sm:px-10 lg:px-14 pb-24 md:pb-20">
             <div className="max-w-sm lg:max-w-md space-y-4">
               {/* Tahap 1: Penanda Peran & Judul Utama */}
               <div
-                style={{
-                  opacity: beat1Opacity,
-                  transform: `translate3d(0, ${beat1Y.toFixed(1)}px, 0)`,
-                }}
+                ref={beat1Ref}
                 className="space-y-3 will-change-transform"
               >
                 <div className="inline-flex items-center gap-2 rounded-full bg-white/85 backdrop-blur-md border border-[var(--accent-border)] px-3 py-1 text-[11px] font-semibold tracking-wide text-[var(--accent)] shadow-xs">
@@ -442,25 +459,20 @@ export function HospitalStoryLanding() {
                   {activeChapter.headline}
                 </h1>
 
-                {introHintOpacity > 0.02 && (
-                  <p
-                    style={{ opacity: introHintOpacity }}
-                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent)]"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5 animate-bounce shrink-0" />
-                    <span>
-                      Gulir perlahan — kamera 3D akan meluncur dari Admin ke Dokter, Analis Lab, Patolog, IT RS, hingga kembali ke Dokter
-                    </span>
-                  </p>
-                )}
+                <p
+                  ref={introHintRef}
+                  className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--accent)]"
+                >
+                  <ArrowDown className="h-3.5 w-3.5 animate-bounce shrink-0" />
+                  <span>
+                    Gulir perlahan — kamera 3D akan zoom masuk ke tiap ruangan dari Admin hingga hasil kembali ke Dokter
+                  </span>
+                </p>
               </div>
 
               {/* Tahap 2: Narasi Alur Klinis */}
               <p
-                style={{
-                  opacity: beat2Opacity,
-                  transform: `translate3d(0, ${beat2Y.toFixed(1)}px, 0)`,
-                }}
+                ref={beat2Ref}
                 className="text-sm sm:text-[15px] text-[var(--text-secondary)] leading-relaxed font-medium will-change-transform"
               >
                 {activeChapter.narrative}
@@ -468,10 +480,7 @@ export function HospitalStoryLanding() {
 
               {/* Tahap 3: Jalur Estafet Antar-Peran (Tipis & Ringkas, Tidak Menutupi Scenery 3D) */}
               <div
-                style={{
-                  opacity: beat3Opacity,
-                  transform: `translate3d(0, ${beat3Y.toFixed(1)}px, 0)`,
-                }}
+                ref={beat3Ref}
                 className="space-y-3 pt-1 will-change-transform"
               >
                 <div className="border-l-2 border-[var(--accent)] pl-3.5 py-0.5 space-y-1">
@@ -526,8 +535,8 @@ export function HospitalStoryLanding() {
             <div className="max-w-6xl mx-auto flex flex-col gap-2">
               <div className="h-1 w-full rounded-full bg-slate-900/12 overflow-hidden">
                 <div
-                  className="h-full bg-[var(--accent)] rounded-full"
-                  style={{ width: `${Math.max(4, scrollProgress * 100)}%` }}
+                  ref={progressBarRef}
+                  className="h-full w-full origin-left bg-[var(--accent)] rounded-full will-change-transform"
                 />
               </div>
 
