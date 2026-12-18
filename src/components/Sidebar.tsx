@@ -10,9 +10,11 @@ import {
   LogOut,
   Menu,
   Stethoscope,
+  Users,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { canAct, canView } from '@/lib/access-matrix';
 import { HospitalStoryLanding } from '@/components/HospitalStoryLanding';
 import { useUserRole } from '@/components/RoleProvider';
 import type { UserRole } from '@/types/simrs';
@@ -22,23 +24,12 @@ interface SidebarProps {
   supabaseReady: boolean;
 }
 
-const NAV_ITEMS = [
-  {
-    href: '/',
-    label: 'Ringkasan',
-    icon: LayoutDashboard,
-  },
-  {
-    href: '/dokter',
-    label: 'Portal Dokter',
-    icon: Stethoscope,
-  },
-  {
-    href: '/lab',
-    label: 'Workbench Lab',
-    icon: FlaskConical,
-  },
-];
+interface NavEntry {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  readOnlyBadge?: boolean;
+}
 
 const ROLES: UserRole[] = [
   'Admin SIMRS',
@@ -47,6 +38,79 @@ const ROLES: UserRole[] = [
   'Dokter Spesialis Patologi',
   'IT RS / Interoperabilitas',
 ];
+
+function getNavigationForRole(role: UserRole): {
+  primary: NavEntry[];
+  monitoring: NavEntry[];
+} {
+  const primary: NavEntry[] = [
+    {
+      href: '/',
+      label: 'Ringkasan',
+      icon: LayoutDashboard,
+    },
+  ];
+  const monitoring: NavEntry[] = [];
+
+  // Manajemen Akun & Hak Akses: utama bagi Admin SIMRS, lihat saja bagi IT RS
+  if (canAct(role, 'manajemen_akun')) {
+    primary.push({
+      href: '/admin',
+      label: 'Akun & Hak Akses',
+      icon: Users,
+    });
+  } else if (canView(role, 'manajemen_akun')) {
+    monitoring.push({
+      href: '/admin',
+      label: 'Akun & Hak Akses',
+      icon: Users,
+      readOnlyBadge: true,
+    });
+  }
+
+  // Portal Dokter (CPOE)
+  if (canAct(role, 'portal_dokter')) {
+    primary.push({
+      href: '/dokter',
+      label: 'Portal Dokter',
+      icon: Stethoscope,
+    });
+  } else if (canView(role, 'portal_dokter')) {
+    monitoring.push({
+      href: '/dokter',
+      label: 'Portal Dokter',
+      icon: Stethoscope,
+      readOnlyBadge: true,
+    });
+  }
+
+  // Workbench Lab & Patologi
+  const canActLab =
+    canAct(role, 'lab_spesimen') ||
+    canAct(role, 'lab_input_hasil') ||
+    canAct(role, 'lab_sign_off');
+  const canViewLab =
+    canView(role, 'lab_spesimen') ||
+    canView(role, 'lab_input_hasil') ||
+    canView(role, 'lab_sign_off');
+
+  if (canActLab) {
+    primary.push({
+      href: '/lab',
+      label: 'Workbench Lab',
+      icon: FlaskConical,
+    });
+  } else if (canViewLab) {
+    monitoring.push({
+      href: '/lab',
+      label: 'Workbench Lab',
+      icon: FlaskConical,
+      readOnlyBadge: true,
+    });
+  }
+
+  return { primary, monitoring };
+}
 
 export function Sidebar({ children, supabaseReady }: SidebarProps) {
   const pathname = usePathname();
@@ -73,12 +137,51 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
     return <HospitalStoryLanding />;
   }
 
+  const { primary, monitoring } = getNavigationForRole(currentRole);
+
   const initials = identity.actorName
     .split(' ')
     .filter((part) => !part.endsWith('.'))
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
+
+  const renderNavLink = (item: NavEntry) => {
+    const Icon = item.icon;
+    const active =
+      item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={() => setMobileOpen(false)}
+        className={cn(
+          'flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--radius-control)] border text-sm transition-colors',
+          active
+            ? 'bg-[var(--color-accent-soft)] border-[var(--color-accent-border)] text-[var(--color-accent)] font-semibold'
+            : 'border-transparent text-[var(--color-ink-2)] hover:bg-[var(--color-paper)] font-medium'
+        )}
+      >
+        <span className="flex items-center gap-3 min-w-0">
+          <Icon
+            className={cn(
+              'h-4 w-4 shrink-0',
+              active
+                ? 'text-[var(--color-accent)]'
+                : 'text-[var(--color-muted)]'
+            )}
+          />
+          <span className="truncate">{item.label}</span>
+        </span>
+        {item.readOnlyBadge && (
+          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] text-[var(--text-muted)] border border-[var(--line)] shrink-0">
+            Lihat
+          </span>
+        )}
+      </Link>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[var(--color-paper)] text-[var(--color-ink)] flex">
@@ -89,7 +192,7 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
         />
       )}
 
-      {/* Rail Navigasi 240px */}
+      {/* Rail Navigasi 240px — Adaptif per Peran RBAC */}
       <aside
         className={cn(
           'fixed inset-y-0 left-0 z-40 w-60 bg-[var(--color-surface)] border-r border-[var(--color-rule)] flex flex-col transition-transform duration-150 lg:static lg:translate-x-0',
@@ -121,38 +224,22 @@ export function Sidebar({ children, supabaseReady }: SidebarProps) {
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === '/'
-                ? pathname === '/'
-                : pathname.startsWith(item.href);
+        <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+          <div className="space-y-1">
+            <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+              Menu Utama
+            </p>
+            {primary.map(renderNavLink)}
+          </div>
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className={cn(
-                  'flex items-center gap-3 px-3 py-2.5 rounded-[var(--radius-control)] border text-sm transition-colors',
-                  active
-                    ? 'bg-[var(--color-accent-soft)] border-[var(--color-accent-border)] text-[var(--color-accent)] font-semibold'
-                    : 'border-transparent text-[var(--color-ink-2)] hover:bg-[var(--color-paper)] font-medium'
-                )}
-              >
-                <Icon
-                  className={cn(
-                    'h-4 w-4 shrink-0',
-                    active
-                      ? 'text-[var(--color-accent)]'
-                      : 'text-[var(--color-muted)]'
-                  )}
-                />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+          {monitoring.length > 0 && (
+            <div className="space-y-1 pt-3 border-t border-[var(--color-rule)]">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Pantau Unit (Hanya Baca)
+              </p>
+              {monitoring.map(renderNavLink)}
+            </div>
+          )}
         </nav>
 
         {/* Satu titik kontrol akun & peran di bagian bawah sidebar */}

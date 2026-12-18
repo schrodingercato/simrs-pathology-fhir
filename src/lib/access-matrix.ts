@@ -21,7 +21,65 @@ export type AccessArea =
   | 'ringkasan_readback'
   | 'fhir_satusehat'
   | 'audit_trail'
+  | 'manajemen_akun'
   | 'ganti_peran';
+
+export const ACCESS_AREA_META: Array<{
+  area: AccessArea;
+  label: string;
+  description: string;
+}> = [
+  {
+    area: 'manajemen_akun',
+    label: 'Manajemen Akun & Peran',
+    description: 'Melihat daftar akun terdaftar, menambah praktisi, dan mengubah hak akses peran.',
+  },
+  {
+    area: 'ringkasan_tat',
+    label: 'Ringkasan Operasional & TAT',
+    description: 'Memantau antrean order, keterlambatan SLA/TAT, dan status layanan.',
+  },
+  {
+    area: 'portal_dokter',
+    label: 'Portal Dokter (CPOE)',
+    description: 'Membuat order pemeriksaan LOINC, melihat riwayat hasil, dan mencetak PDF.',
+  },
+  {
+    area: 'lab_spesimen',
+    label: 'Lab: Penerimaan Spesimen',
+    description: 'Validasi barcode tabung/jaringan serta penerimaan atau penolakan spesimen.',
+  },
+  {
+    area: 'lab_input_hasil',
+    label: 'Lab: Input Hasil PK & PA',
+    description: 'Memasukkan hasil laboratorium, simulasi analyzer, dan unggah foto preparat H&E.',
+  },
+  {
+    area: 'lab_sign_off',
+    label: 'Lab: Sign-Off Patolog',
+    description: 'Verifikasi klinis akhir, tanda tangan digital Sp.PK/Sp.PA, dan revisi laporan.',
+  },
+  {
+    area: 'ringkasan_readback',
+    label: 'Protokol Read-Back Kritis',
+    description: 'Pencatatan komunikasi nilai kritis KARS/JCI kepada DPJP.',
+  },
+  {
+    area: 'fhir_satusehat',
+    label: 'Sinkronisasi SATUSEHAT FHIR',
+    description: 'Mengirim Encounter, ServiceRequest, dan Observation ke SATUSEHAT Kemenkes RI.',
+  },
+  {
+    area: 'audit_trail',
+    label: 'Jejak Audit & Ekspor CSV',
+    description: 'Meninjau catatan aktivitas pengguna dan mengekspor log audit resmi.',
+  },
+  {
+    area: 'ganti_peran',
+    label: 'Role Switcher Simulasi',
+    description: 'Berpindah peran untuk keperluan host demo dan verifikasi lintas unit.',
+  },
+];
 
 export const ALL_ROLES: UserRole[] = [
   'Admin SIMRS',
@@ -87,6 +145,13 @@ export const ACCESS_MATRIX: Record<AccessArea, Record<UserRole, AccessLevel>> = 
     'Analis Lab / ATLM': 'none',
     'Dokter Spesialis Patologi': 'view',
     'IT RS / Interoperabilitas': 'act',
+  },
+  manajemen_akun: {
+    'Admin SIMRS': 'act',
+    'Dokter Pengirim': 'none',
+    'Analis Lab / ATLM': 'none',
+    'Dokter Spesialis Patologi': 'none',
+    'IT RS / Interoperabilitas': 'view',
   },
   ganti_peran: {
     'Admin SIMRS': 'act',
