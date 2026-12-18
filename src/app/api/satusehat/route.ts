@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { accessLevel, canAct, resolveRequestRole } from '@/lib/access-matrix';
 import { recordAuditLog } from '@/lib/audit';
 import { buildSatusehatServiceRequest } from '@/lib/clinical';
 import type { LabOrder, LabResult } from '@/types/simrs';
+import { querySyncHistory } from './_lib/history';
+import { prevalidateSatusehat } from './_lib/prevalidate';
 
 const SATUSEHAT_AUTH_URL =
   process.env.SATUSEHAT_AUTH_URL?.trim() ||
@@ -22,12 +25,14 @@ const SANDBOX_PRACTITIONER_REF = 'Practitioner/10009880728';
 const isSatusehatLiveConfigured =
   SATUSEHAT_CLIENT_ID.length > 5 && SATUSEHAT_CLIENT_SECRET.length > 5;
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const role = resolveRequestRole(request.headers);
   return NextResponse.json({
     configured: isSatusehatLiveConfigured,
     mode: isSatusehatLiveConfigured ? 'live-sandbox' : 'simulator',
     endpoint: SATUSEHAT_BASE_URL,
     organization_id: SATUSEHAT_ORG_ID,
+    access: accessLevel(role, 'fhir_satusehat'),
   });
 }
 
@@ -36,6 +41,8 @@ interface SyncPayload {
   result?: LabResult;
   actorName?: string;
   actorRole?: string;
+  /** Kirim ulang walau order sudah pernah tersinkron (koreksi data). */
+  force?: boolean;
 }
 
 export async function POST(request: NextRequest) {
@@ -50,9 +57,93 @@ export async function POST(request: NextRequest) {
 
     const order = body.order;
     const labResult = body.result;
-    const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
     const actorName = body.actorName ?? 'Sistem SIMRS Patologi';
-    const actorRole = body.actorRole ?? 'Interoperability Bridge';
+    const role = resolveRequestRole(request.headers, body.actorRole);
+
+    // Matriks akses: hanya IT RS / Interoperabilitas yang boleh mengirim.
+    if (!canAct(role, 'fhir_satusehat')) {
+      await recordAuditLog({
+        actorName,
+        actorRole: role ?? 'Tidak diketahui',
+        action: 'SATUSEHAT_SYNC_DENIED',
+        resourceType: 'ServiceRequest',
+        resourceId: order.order_number ?? 'unknown',
+        metadata: { order_number: order.order_number, reason: 'role_not_allowed' },
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Peran ${role ?? '(tidak diketahui)'} tidak berhak mengirim data ke SATUSEHAT. Hubungi Unit IT RS.`,
+        },
+        { status: 403 }
+      );
+    }
+    const actorRole = role as string;
+
+    // Pra-validasi: hentikan sebelum memanggil API Kemenkes bila ada error.
+    const report = prevalidateSatusehat(order, labResult);
+    if (!report.ok) {
+      await recordAuditLog({
+        actorName,
+        actorRole,
+        action: 'SATUSEHAT_SYNC_REJECTED',
+        resourceType: 'ServiceRequest',
+        resourceId: order.order_number ?? 'unknown',
+        metadata: {
+          order_number: order.order_number,
+          errors: report.issues.filter((i) => i.severity === 'error').map((i) => i.message),
+        },
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Payload belum memenuhi profil SATUSEHAT. Perbaiki data berikut.',
+          prevalidation: report,
+        },
+        { status: 422 }
+      );
+    }
+
+    // Cegah kirim ganda: order yang sudah sukses tersinkron tidak dikirim
+    // ulang kecuali diminta eksplisit (`force: true`), agar tidak muncul
+    // Encounter/ServiceRequest duplikat di SATUSEHAT.
+    if (!body.force && order.order_number) {
+      const previous = (await querySyncHistory(order.order_number, 10)).find(
+        (entry) => entry.outcome === 'success'
+      );
+      if (previous) {
+        return NextResponse.json(
+          {
+            ok: false,
+            duplicate: true,
+            error: `Order ${order.order_number} sudah terkirim ke SATUSEHAT pada ${previous.at}. Kirim ulang hanya bila ada koreksi data.`,
+            lastSync: previous,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    const previewPayload = buildSatusehatServiceRequest(order, SATUSEHAT_ORG_ID);
+    const startedAt = Date.now();
+
+    /** Mencatat kegagalan sinkron live agar terlihat di monitoring IT RS. */
+    const auditFailure = (stage: string, httpStatus: number, detail: string) =>
+      recordAuditLog({
+        actorName,
+        actorRole,
+        action: 'SATUSEHAT_SYNC_FAILED',
+        resourceType: 'ServiceRequest',
+        resourceId: order.order_number ?? 'unknown',
+        metadata: {
+          order_number: order.order_number,
+          mode: 'live-sandbox',
+          stage,
+          http_status: httpStatus,
+          detail: detail.slice(0, 500),
+          duration_ms: Date.now() - startedAt,
+        },
+      });
 
     if (!isSatusehatLiveConfigured) {
       const simulatedId = `satusehat-sr-${crypto.randomUUID().slice(0, 8)}`;
@@ -65,6 +156,9 @@ export async function POST(request: NextRequest) {
         metadata: {
           order_number: order.order_number,
           loinc_code: order.loinc_code,
+          mode: 'simulator',
+          http_status: 201,
+          duration_ms: Date.now() - startedAt,
         },
       });
 
@@ -97,6 +191,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (!tokenRes.ok) {
+      await auditFailure('oauth2_token', tokenRes.status, 'Gagal memperoleh access token');
       return NextResponse.json(
         {
           ok: false,
@@ -229,6 +324,11 @@ export async function POST(request: NextRequest) {
     };
 
     if (!encRes.ok || !encData.id) {
+      await auditFailure(
+        'encounter',
+        encRes.status,
+        encData.issue?.[0]?.diagnostics ?? 'Encounter ditolak'
+      );
       return NextResponse.json(
         {
           ok: false,
@@ -397,6 +497,8 @@ export async function POST(request: NextRequest) {
         service_request_id: srData.id ?? null,
         observation_id: observationId,
         http_status: srRes.status,
+        mode: 'live-sandbox',
+        duration_ms: Date.now() - startedAt,
       },
     });
 

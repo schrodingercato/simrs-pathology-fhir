@@ -11,16 +11,15 @@ import {
   Code2,
   PhoneCall,
   Search,
-  Send,
   X,
 } from 'lucide-react';
+import { AuditTrailPanel } from '@/components/integrasi/AuditTrailPanel';
+import { SatusehatMonitor } from '@/components/integrasi/SatusehatMonitor';
+import { SatusehatPanel } from '@/components/integrasi/SatusehatPanel';
 import { PracticeDashboard } from '@/components/PracticeDashboard';
 import { useUserRole } from '@/components/RoleProvider';
-import {
-  buildSatusehatServiceRequest,
-  evaluateTatStatus,
-} from '@/lib/clinical';
-import { formatDateTime } from '@/lib/utils';
+import { canView } from '@/lib/access-matrix';
+import { evaluateTatStatus } from '@/lib/clinical';
 import type { AuditLog, LabOrder, LabResult } from '@/types/simrs';
 
 interface DashboardTabsProps {
@@ -70,16 +69,9 @@ interface ReadBackState {
   recordedAt: string;
 }
 
-interface SatusehatSyncResult {
-  mode: string;
-  satusehatResourceId: string;
-  message?: string;
-}
-
 export function DashboardTabs({
   orders,
   results,
-  auditLogs,
   usingFallback,
 }: DashboardTabsProps) {
   const { mode, currentRole, identity } = useUserRole();
@@ -87,6 +79,12 @@ export function DashboardTabs({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<LabOrder | null>(null);
   const [modalTab, setModalTab] = useState<'clinical' | 'fhir'>('clinical');
+
+  // Matriks hak akses: tab FHIR/SATUSEHAT & Jejak Audit hanya untuk peran tertentu.
+  const showAuditTab = canView(currentRole, 'audit_trail');
+  const showFhirTab = canView(currentRole, 'fhir_satusehat');
+  const activeView = activeTab === 'audit' && showAuditTab ? 'audit' : 'orders';
+  const activeModalTab = modalTab === 'fhir' && showFhirTab ? 'fhir' : 'clinical';
 
   // State Read-Back Nilai Kritis (Standar KARS/JCI)
   const [readBackMap, setReadBackMap] = useState<Record<string, ReadBackState>>(
@@ -98,12 +96,6 @@ export function DashboardTabs({
   const [readBackRecipient, setReadBackRecipient] = useState('');
   const [readBackConfirmed, setReadBackConfirmed] = useState(false);
   const [savingReadBack, setSavingReadBack] = useState(false);
-
-  // State SATUSEHAT Sync per order
-  const [syncMap, setSyncMap] = useState<Record<string, SatusehatSyncResult>>(
-    {}
-  );
-  const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
 
   const pendingCount = orders.filter((o) =>
     ['ordered', 'specimen_collected', 'in_progress', 'preliminary'].includes(
@@ -179,40 +171,6 @@ export function DashboardTabs({
       setReadBackConfirmed(false);
     } finally {
       setSavingReadBack(false);
-    }
-  };
-
-  const handleSyncSatusehat = async (order: LabOrder) => {
-    setSyncingOrderId(order.id);
-    try {
-      const linkedResult = resultByOrderId.get(order.id);
-      const res = await fetch('/api/satusehat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          order,
-          result: linkedResult,
-          actorName: identity.actorName,
-          actorRole: currentRole,
-        }),
-      });
-      const json = (await res.json()) as {
-        mode?: string;
-        satusehatResourceId?: string;
-        message?: string;
-      };
-      if (res.ok && json.satusehatResourceId) {
-        setSyncMap((prev) => ({
-          ...prev,
-          [order.id]: {
-            mode: json.mode ?? 'simulator',
-            satusehatResourceId: json.satusehatResourceId ?? '-',
-            message: json.message,
-          },
-        }));
-      }
-    } finally {
-      setSyncingOrderId(null);
     }
   };
 
@@ -421,27 +379,29 @@ export function DashboardTabs({
               type="button"
               onClick={() => setActiveTab('orders')}
               className={`px-3.5 py-2 rounded-[var(--radius-control)] text-sm font-medium transition-colors cursor-pointer ${
-                activeTab === 'orders'
+                activeView === 'orders'
                   ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
                   : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
               }`}
             >
               Antrean pemeriksaan ({orders.length})
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('audit')}
-              className={`px-3.5 py-2 rounded-[var(--radius-control)] text-sm font-medium transition-colors cursor-pointer ${
-                activeTab === 'audit'
-                  ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
-                  : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-              }`}
-            >
-              Jejak audit ({auditLogs.length})
-            </button>
+            {showAuditTab && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('audit')}
+                className={`px-3.5 py-2 rounded-[var(--radius-control)] text-sm font-medium transition-colors cursor-pointer ${
+                  activeView === 'audit'
+                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                }`}
+              >
+                Jejak audit
+              </button>
+            )}
           </div>
 
-          {activeTab === 'orders' && (
+          {activeView === 'orders' && (
             <div className="relative w-full sm:w-64">
               <Search className="h-4 w-4 text-[var(--color-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -455,7 +415,7 @@ export function DashboardTabs({
           )}
         </div>
 
-        {activeTab === 'orders' && (
+        {activeView === 'orders' && (
           <div className="card-elevated overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -545,26 +505,10 @@ export function DashboardTabs({
           </div>
         )}
 
-        {activeTab === 'audit' && (
-          <div className="card-elevated divide-y divide-[var(--color-rule)]">
-            {auditLogs.map((log) => (
-              <div
-                key={log.id}
-                className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
-              >
-                <div>
-                  <p className="font-medium text-[var(--color-ink)]">
-                    {log.actor_name}
-                  </p>
-                  <p className="text-xs text-[var(--color-muted)]">
-                    {log.actor_role} — {log.action} ({log.resource_id})
-                  </p>
-                </div>
-                <span className="text-xs font-mono text-[var(--color-muted)] tabular-nums">
-                  {formatDateTime(log.created_at)}
-                </span>
-              </div>
-            ))}
+        {activeView === 'audit' && (
+          <div className="space-y-3">
+            {showFhirTab && <SatusehatMonitor role={currentRole} />}
+            <AuditTrailPanel role={currentRole} actorName={identity.actorName} />
           </div>
         )}
       </div>
@@ -604,28 +548,30 @@ export function DashboardTabs({
                 type="button"
                 onClick={() => setModalTab('clinical')}
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
-                  modalTab === 'clinical'
+                  activeModalTab === 'clinical'
                     ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                     : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                 }`}
               >
                 Ringkasan Klinis
               </button>
-              <button
-                type="button"
-                onClick={() => setModalTab('fhir')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                  modalTab === 'fhir'
-                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
-                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-                }`}
-              >
-                <Code2 className="h-3.5 w-3.5" />
-                FHIR R4 / SATUSEHAT
-              </button>
+              {showFhirTab && (
+                <button
+                  type="button"
+                  onClick={() => setModalTab('fhir')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                    activeModalTab === 'fhir'
+                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                      : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                  }`}
+                >
+                  <Code2 className="h-3.5 w-3.5" />
+                  FHIR R4 / SATUSEHAT
+                </button>
+              )}
             </div>
 
-            {modalTab === 'clinical' && (
+            {activeModalTab === 'clinical' && (
               <div className="space-y-4">
                 <dl className="grid grid-cols-2 gap-3 text-sm">
                   <div>
@@ -737,55 +683,13 @@ export function DashboardTabs({
               </div>
             )}
 
-            {modalTab === 'fhir' && (
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[var(--color-ink)]">
-                      Profil HL7 FHIR R4 SATUSEHAT Kemenkes RI
-                    </p>
-                    <p className="text-xs text-[var(--color-muted)]">
-                      Resource ServiceRequest siap dikirim ke endpoint FHIR R4.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={syncingOrderId === selectedOrder.id}
-                    onClick={() => handleSyncSatusehat(selectedOrder)}
-                    className="h-9 px-3.5 rounded-[var(--radius-control)] bg-[var(--color-accent)] hover:bg-[var(--color-accent-deep)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    {syncingOrderId === selectedOrder.id
-                      ? 'Mengirim...'
-                      : 'Kirim ke SATUSEHAT'}
-                  </button>
-                </div>
-
-                {syncMap[selectedOrder.id] && (
-                  <div className="rounded-lg bg-[var(--color-accent-soft)] border border-[var(--color-accent-border)] px-3.5 py-2.5 text-xs text-[var(--color-accent-deep)] space-y-0.5">
-                    <p className="font-semibold">
-                      Sinkronisasi berhasil ({syncMap[selectedOrder.id].mode}) —
-                      ID:{' '}
-                      <span className="font-mono">
-                        {syncMap[selectedOrder.id].satusehatResourceId}
-                      </span>
-                    </p>
-                    {syncMap[selectedOrder.id].message && (
-                      <p className="text-[11px]">
-                        {syncMap[selectedOrder.id].message}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <pre className="rounded-lg bg-slate-900 text-slate-100 p-4 text-xs font-mono overflow-x-auto leading-relaxed">
-                  {JSON.stringify(
-                    buildSatusehatServiceRequest(selectedOrder),
-                    null,
-                    2
-                  )}
-                </pre>
-              </div>
+            {activeModalTab === 'fhir' && (
+              <SatusehatPanel
+                order={selectedOrder}
+                result={selectedResult}
+                role={currentRole}
+                actorName={identity.actorName}
+              />
             )}
           </div>
         </div>
