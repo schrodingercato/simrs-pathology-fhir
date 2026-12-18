@@ -140,6 +140,13 @@ function readSynoptic(body: Resource, elements: Resource[], paths: Map<Resource,
       throw new LisError(400, 'Nilai teks sinoptik tidak valid.');
     }
   }
+  if (synoptic.slide_caption !== undefined && !asText(synoptic.slide_caption)) {
+    throw new LisError(422, 'Keterangan preparat harus berupa teks.');
+  }
+  if (synoptic.slide_image_data_url !== undefined && (typeof synoptic.slide_image_data_url !== 'string' ||
+    !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(synoptic.slide_image_data_url))) {
+    throw new LisError(422, 'Foto preparat harus berupa data gambar JPEG, PNG, atau WebP.');
+  }
   if (synoptic.tumor_size_cm !== undefined &&
     (!Number.isFinite(synoptic.tumor_size_cm) || synoptic.tumor_size_cm < 0)) {
     throw new LisError(400, 'Ukuran tumor harus berupa angka nonnegatif.');
