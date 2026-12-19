@@ -22,6 +22,33 @@ const SATUSEHAT_ORG_ID =
 const SANDBOX_PATIENT_REF = 'Patient/P02478375538';
 const SANDBOX_PRACTITIONER_REF = 'Practitioner/10009880728';
 
+/**
+ * Memetakan satuan tampilan lab ke kode UCUM resmi (`http://unitsofmeasure.org`)
+ * agar lolos validasi SATUSEHAT Observation RuleNumber 10012 (mis. `10^3/uL` -> `10*3/uL`).
+ */
+function normalizeUcumCode(rawUnit: string | null | undefined): string | null {
+  if (!rawUnit) return null;
+  const cleaned = rawUnit.trim().replace(/µ|μ/g, 'u');
+  const map: Record<string, string> = {
+    'g/dL': 'g/dL',
+    '%': '%',
+    'ng/mL': 'ng/mL',
+    'mg/dL': 'mg/dL',
+    '10^3/uL': '10*3/uL',
+    '10*3/uL': '10*3/uL',
+    '10^6/uL': '10*6/uL',
+    '10*6/uL': '10*6/uL',
+    'mmol/L': 'mmol/L',
+    'U/L': 'U/L',
+    'IU/L': 'IU/L',
+    'pg/mL': 'pg/mL',
+    'ug/L': 'ug/L',
+    'mm/h': 'mm/h',
+    '/uL': '/uL',
+  };
+  return map[cleaned] ?? null;
+}
+
 const isSatusehatLiveConfigured =
   SATUSEHAT_CLIENT_ID.length > 5 && SATUSEHAT_CLIENT_SECRET.length > 5;
 
@@ -451,15 +478,13 @@ export async function POST(request: NextRequest) {
         basedOn: [{ reference: `ServiceRequest/${srData.id}` }],
       };
 
-      if (
-        typeof labResult?.numeric_value === 'number' &&
-        order.loinc_test?.unit
-      ) {
+      const ucumCode = normalizeUcumCode(order.loinc_test?.unit);
+      if (typeof labResult?.numeric_value === 'number' && ucumCode) {
         obsPayload.valueQuantity = {
           value: labResult.numeric_value,
-          unit: order.loinc_test.unit,
+          unit: order.loinc_test?.unit ?? ucumCode,
           system: 'http://unitsofmeasure.org',
-          code: order.loinc_test.unit,
+          code: ucumCode,
         };
       } else {
         obsPayload.valueString =
